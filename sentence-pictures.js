@@ -145,10 +145,9 @@
     editor.addEventListener(event, hide)
   window.addEventListener('resize', hide)
   plus.onpointerdown = (e) => e.preventDefault()
-  plus.onclick = () =>
-    run(async () => {
-      const anchor = target,
-        directory = book.dirs[dirIndex]
+  function insertRandom(anchor, insert) {
+    return run(async () => {
+      const directory = book.dirs[dirIndex]
       hide()
       if (
         !anchor ||
@@ -161,7 +160,7 @@
         return
       }
       await resolveSourcePictures()
-      const [pic] = await studioAPI.plan([directory.path], [...used.keys()], 1)
+      const [pic] = await studioAPI.plan([directory.path], excludedAssets(), 1)
       if (!pic) {
         status('当前目录没有可用的未插入图片')
         return
@@ -173,11 +172,29 @@
         used.has(pic.hash)
       )
         return
-      Source.atSentence(chapter(), anchor.end, pic)
+      const caret = insert(chapter(), anchor.end, pic)
       change()
-      focusPictureCode(pic.path)
+      if (caret === undefined) focusPictureCode(pic.path)
+      else {
+        editor.focus()
+        editor.setSelectionRange(caret, caret)
+        cursor()
+      }
       status('已插入 · ' + base(pic.path))
     })
+  }
+  plus.onclick = () => insertRandom(target, Source.atSentence)
+  const rightClick = $('right-click-picture')
+  editor.addEventListener('mousedown', (event) => {
+    if (rightClick.checked && event.button === 2) event.preventDefault()
+  })
+  editor.addEventListener('contextmenu', (event) => {
+    if (!rightClick.checked || event.button !== 2) return
+    event.preventDefault()
+    const c = chapter()
+    const end = editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd
+    insertRandom({ chapter: c, text: Source.raw(c), end }, Source.atCaret)
+  })
   let folded = false,
     lastList = '',
     listedBook

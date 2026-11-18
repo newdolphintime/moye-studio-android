@@ -13,6 +13,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto')
 const { imageSizeFromFile } = require('image-size/fromFile')
 const { exportBook } = require('./epub')
+const Book = require('./book')
 const ext = /\.(jpg|jpeg|png|gif|webp)$/i
 protocol.registerSchemesAsPrivileged([
   {
@@ -72,13 +73,42 @@ async function scan(dir, visit) {
     }
   }
 }
+async function chooseProjectPath(title) {
+  const { filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: (title || '作品') + '.moye',
+    filters: [{ name: '墨页小说工程', extensions: ['moye'] }],
+  })
+  return filePath
+}
+async function writeProject(p, b) {
+  if (/^data:/i.test(b.cover) || b.chapters.some((c) => c.pictures.some((pic) => /^data:/i.test(pic.path))))
+    throw Error('工程中的图片需要使用本机文件路径，请将内嵌图片保存到素材目录后替换引用。')
+  const tmp = p + '.' + crypto.randomUUID() + '.tmp'
+  try {
+    await f.writeFile(tmp, JSON.stringify(b))
+    await f.rename(tmp, p)
+  } finally {
+    await f.rm(tmp, { force: true })
+  }
+}
+function activateProject(p, b) {
+  projectPath = p
+  importPath = ''
+  allowed.clear()
+  fingerprints.clear()
+  thumbs.clear()
+  scanId++
+  grantBook(b)
+  return b
+}
 const methods = {
-  reset() {
-    projectPath = ''
-    importPath = ''
-    allowed.clear()
-    fingerprints.clear()
-    scanId++
+  async createProject() {
+    const p = await chooseProjectPath('未命名作品')
+    if (!p) return
+    const b = Book.create()
+    b.title = path.parse(p).name
+    await writeProject(p, b)
+    return activateProject(p, b)
   },
   dirty(v) {
     modified = !!v
@@ -96,27 +126,12 @@ const methods = {
       )
     )
       throw Error('无法识别项目文件')
-    grantBook(b)
-    projectPath = p
-    return b
+    return activateProject(p, b)
   },
   async save(b, as) {
-    let p = projectPath
-    if (as || !p)
-      p = (
-        await dialog.showSaveDialog(win, {
-          defaultPath: (b.title || '作品') + '.moye',
-          filters: [{ name: '墨页项目', extensions: ['moye'] }],
-        })
-      ).filePath
+    const p = as || !projectPath ? await chooseProjectPath(b.title) : projectPath
     if (!p) return false
-    const tmp = p + '.' + crypto.randomUUID() + '.tmp'
-    try {
-      await f.writeFile(tmp, JSON.stringify(b))
-      await f.rename(tmp, p)
-    } finally {
-      await f.rm(tmp, { force: true })
-    }
+    await writeProject(p, b)
     projectPath = p
     return true
   },
@@ -205,6 +220,7 @@ const methods = {
       for (let i = paths.length - 1; i >= 0 && picked.length < count; i--) {
         const j = crypto.randomInt(i + 1)
         ;[paths[i], paths[j]] = [paths[j], paths[i]]
+        if (seen.has(paths[i])) continue
         let pic
         try {
           pic = await meta(paths[i])

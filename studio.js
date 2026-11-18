@@ -6,6 +6,7 @@ let book = Book.create(),
   ci = 0,
   line = 0,
   dirty = false,
+  editRevision = 0,
   dirIndex = 0,
   paths = [],
   token = 0,
@@ -13,9 +14,10 @@ let book = Book.create(),
   paintTimer,
   busy = false
 let activeChapter = '',
-  previewLines = [],
+  previewAnchors,
   pictureKey = '',
   used = new Map(),
+  assetHistory = new Map(),
   tileVersion = 0
 const chapter = () => book.chapters[ci],
   status = (s) => {
@@ -24,11 +26,15 @@ const chapter = () => book.chapters[ci],
 const imageURL = (p, size = 'thumb') =>
   'moye://' + size + '/asset?path=' + encodeURIComponent(p)
 const base = (p) => p.split(/[\\/]/).pop()
+const omittedPreviewTags = new Set(['script', 'iframe', 'object', 'embed', 'base', 'link', 'meta', 'form'])
 const label = (name, input) => '<label>' + name + input + '</label>'
 const field = (id, value = '') =>
   '<input id="' + id + '" value="' + esc(value) + '">'
 function mark(v = true) {
-  if (v) document.dispatchEvent(new Event('bookchange'))
+  if (v) {
+    editRevision++
+    document.dispatchEvent(new Event('bookchange'))
+  }
   dirty = v
   studioAPI.dirty(v)
   $('dirty').textContent = v ? '已修改' : ''
@@ -59,10 +65,22 @@ const note = (title, msg) => modal(title, '<pre>' + esc(msg) + '</pre>', '关闭
 async function askDiscard() {
   return !dirty || (await modal('放弃当前未保存的修改？', '', '继续'))
 }
+function rememberAsset(path, hash) {
+  if (!path || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path)) return
+  if (hash && !hash.startsWith('path:')) assetHistory.set(path, hash)
+  else if (!assetHistory.has(path)) assetHistory.set(path, null)
+}
+function excludedAssets() {
+  return [...assetHistory.keys(), ...new Set(assetHistory.values())].filter(Boolean)
+}
 function rebuildUsed() {
   used = new Map()
+  rememberAsset(book.cover)
   book.chapters.forEach((c, i) =>
-    c.pictures.forEach((p) => used.set(p.hash, { c: i, p })),
+    c.pictures.forEach((p) => {
+      used.set(p.hash, { c: i, p })
+      if (/\.(jpe?g|png|gif|webp)$/i.test(p.path)) rememberAsset(p.path, p.hash)
+    }),
   )
 }
 function chapterList() {
@@ -141,7 +159,7 @@ function preview() {
   const template = document.createElement('template')
   template.innerHTML = src
   template.content
-    .querySelectorAll('script,iframe,object,embed,base,link,meta,form')
+    .querySelectorAll([...omittedPreviewTags].join(','))
     .forEach((n) => n.remove())
   template.content.querySelectorAll('img').forEach((im) => {
     im.setAttribute('src', imageURL(im.getAttribute('src') || '', 'page'))
@@ -170,6 +188,69 @@ function preview() {
   }
   activeChapter = c.id
   pictureKey = src
+  previewAnchors = null
+}
+// Pair parser offsets with the live iframe nodes after the preview filters and patches its DOM.
+function indexPreview(sourceNode, domNode, anchors) {
+  let domChild = domNode.firstChild
+  for (const child of sourceNode.childNodes || []) {
+    if (omittedPreviewTags.has(child.tagName)) continue
+    if (!domChild) break
+    const node = domChild
+    domChild = domChild.nextSibling
+    const loc = child.sourceCodeLocation
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (loc && node.data.trim()) anchors.push({ loc, node })
+    } else if (node.nodeType === Node.ELEMENT_NODE && !['style', 'template'].includes(child.tagName)) {
+      if (loc?.startTag) anchors.push({ loc: loc.startTag, node })
+      indexPreview(child, node, anchors)
+      if (loc?.endTag) anchors.push({ loc: loc.endTag, node, closing: true })
+    }
+  }
+}
+function scrollPreviewTo(offset, alignment = 0.5) {
+  const frame = $('page')
+  if (!frameReady || !frame.clientHeight) return
+  preview()
+  const doc = frame.contentDocument
+  if (!previewAnchors) {
+    previewAnchors = []
+    indexPreview(Source.inspect(chapter()).root, doc.body, previewAnchors)
+    previewAnchors.sort((a, b) => a.loc.startOffset - b.loc.startOffset)
+  }
+  let lo = 0, hi = previewAnchors.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (previewAnchors[mid].loc.startOffset <= offset) lo = mid + 1
+    else hi = mid
+  }
+  let anchor = previewAnchors[Math.max(0, lo - 1)]
+  if (!anchor) return
+  const next = previewAnchors[lo]
+  if (next && next.loc.startOffset - offset < offset - anchor.loc.endOffset) anchor = next
+  const { loc, node, closing } = anchor
+  let rect
+  if (node.nodeType === Node.TEXT_NODE) {
+    const raw = pictureKey.slice(loc.startOffset, loc.endOffset)
+    let pos = Math.max(0, Math.min(raw.length, offset - loc.startOffset))
+    if (raw !== node.data) {
+      // A source entity such as &amp; occupies only one character in the preview.
+      const amp = raw.lastIndexOf('&', pos - 1)
+      const entity = amp >= 0 && raw.slice(amp).match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i)
+      if (entity && pos < amp + entity[0].length) pos = amp
+      const decoder = document.createElement('textarea')
+      decoder.innerHTML = raw.slice(0, pos)
+      pos = decoder.textContent.length
+    }
+    const range = doc.createRange()
+    pos = Math.min(pos, node.length - 1)
+    range.setStart(node, pos)
+    range.setEnd(node, pos + 1)
+    rect = range.getClientRects()[0]
+  } else rect = node.getBoundingClientRect()
+  if (!rect || (!rect.width && !rect.height)) return
+  const y = closing ? rect.bottom : rect.top
+  frame.contentWindow.scrollBy({ top: y - frame.clientHeight * alignment, behavior: 'instant' })
 }
 $('ctitle').oninput = () => {
   const c = chapter(),
@@ -194,6 +275,12 @@ function cursor() {
 }
 for (const ev of ['click', 'keyup', 'select'])
   $('bodytext').addEventListener(ev, cursor)
+$('bodytext').addEventListener('click', (event) => {
+  const editor = event.currentTarget
+  const rect = editor.getBoundingClientRect()
+  const alignment = event.detail ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : 0.5
+  scrollPreviewTo(editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd, alignment)
+})
 $('bodytext').oninput = () => {
   Source.update(chapter(), $('bodytext').value)
   for (const pic of chapter().pictures) {
@@ -422,48 +509,52 @@ async function run(fn) {
 document
   .querySelectorAll('[data-a]')
   .forEach((b) => (b.onclick = () => run(actions[b.dataset.a])))
-actions.project = async () => {
-  const options = ['新建项目', '打开项目', '另存为']
-  if (
-    !(await modal(
-      '项目',
-      label(
-        '操作',
-        '<select id="action">' +
-          options
-            .map((x, i) => '<option value="' + i + '">' + x + '</option>')
-            .join('') +
-          '</select>',
-      ),
-      '继续',
-    ))
-  )
-    return
-  const op = $('action').value
-  if (op === '2') return save(true)
+async function switchProject(load, message) {
   if (!(await askDiscard())) return
-  if (op === '0') {
-    await studioAPI.reset()
-    book = Book.create()
-  } else {
-    const b = await studioAPI.open()
-    if (!b) return
-    book = b
-  }
-  ci = 0
-  dirIndex = 0
+  const next = await load()
+  if (!next) return
+  clearTimeout(paintTimer)
+  book = next
+  assetHistory = new Map(Object.entries(book.assetHistory || {}))
+  for (const c of book.chapters)
+    for (const pic of c.pictures) rememberAsset(pic.path, pic.hash)
+  const view = book.editorState || {}
+  ci = Math.max(0, book.chapters.findIndex((c) => c.id === view.chapterId))
+  dirIndex = Math.max(0, book.dirs.findIndex((d) => d.path === view.directory))
   known.clear()
   mark(false)
   render()
-  status('项目已打开')
+  const editor = $('bodytext')
+  editor.setSelectionRange(view.start || 0, view.end || 0, view.direction || 'none')
+  editor.scrollTop = view.scrollTop || 0
+  cursor()
+  status(message)
 }
+actions.newProject = () => switchProject(studioAPI.createProject, '已新建小说工程')
+actions.openProject = () => switchProject(studioAPI.open, '已打开小说工程')
+actions.assetHistory = () => note('本书已用素材路径 · ' + assetHistory.size,
+  [...assetHistory.keys()].join('\n') || '这本小说还没有使用过图片素材')
 async function save(as = false) {
-  if (await studioAPI.save(book, as)) {
-    mark(false)
-    status('项目已保存')
+  const editor = $('bodytext')
+  const revision = editRevision
+  const editorState = {
+    chapterId: chapter().id,
+    directory: book.dirs[dirIndex]?.path,
+    start: editor.selectionStart,
+    end: editor.selectionEnd,
+    direction: editor.selectionDirection,
+    scrollTop: editor.scrollTop,
+  }
+  for (const c of book.chapters)
+    for (const pic of c.pictures) rememberAsset(pic.path, pic.hash)
+  const snapshot = { ...book, assetHistory: Object.fromEntries(assetHistory), editorState }
+  if (await studioAPI.save(snapshot, as)) {
+    if (editRevision === revision) mark(false)
+    status(dirty ? '工程已保存，另有新修改' : '工程已保存')
   }
 }
 actions.save = () => save()
+actions.saveAs = () => save(true)
 actions.exportText = async () => {
   const file = await studioAPI.exportText(book)
   if (file) status('已另存 UTF-8 文本 · ' + file)
@@ -552,6 +643,7 @@ actions.meta = async () => {
     book.author = $('author').value
     book.lang = $('lang').value.trim() || 'zh-CN'
     book.cover = cover
+    rememberAsset(cover)
     $('bookname').textContent = book.title
     mark()
   }
@@ -779,7 +871,7 @@ actions.auto = async () => {
   const picked = slots.length
     ? await studioAPI.plan(
         dirs,
-        [...used.keys()],
+        excludedAssets(),
         Math.min(count, slots.length),
       )
     : []

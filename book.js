@@ -61,9 +61,9 @@ const Book = (() => {
   }
   const heading = (c) =>
     '<h1 id="c-' + esc(c.id) + '">' + esc(c.title) + '</h1>'
-  function figure(pic, url) {
+  function imageTag(pic, url) {
     return (
-      '<figure><img src="' +
+      '<img src="' +
       esc(url) +
       '" alt="' +
       esc(pic.path.split(/[\\/]/).pop()) +
@@ -71,9 +71,10 @@ const Book = (() => {
       pic.width +
       '" height="' +
       pic.height +
-      '"/></figure>'
+      '"/>'
     )
   }
+  const figure = (pic, url) => '<figure>' + imageTag(pic, url) + '</figure>'
   function renderLine(text, pictures, url, lineIndex) {
     const attr = lineIndex === undefined ? '' : ' data-line="' + lineIndex + '"'
     const para = (s) => '<p' + attr + '>' + (s ? esc(s) : '&#160;') + '</p>'
@@ -186,6 +187,7 @@ const Book = (() => {
     heading,
     paragraph,
     figure,
+    imageTag,
     content,
     edit,
   }

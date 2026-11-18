@@ -65,11 +65,8 @@
       el.scrollTop = Math.max(0, marker.offsetTop - el.clientHeight / 3)
       mirror.remove()
     }
-    const doc = $('page').contentDocument
-    const target = body
-      ? doc?.querySelectorAll('p')[line]
-      : doc?.querySelector('h1')
-    target?.scrollIntoView({ block: 'center' })
+    if (body) scrollPreviewTo(r.start)
+    else $('page').contentDocument?.querySelector('h1')?.scrollIntoView({ block: 'center' })
   }
   function refresh(reset = true) {
     stop()

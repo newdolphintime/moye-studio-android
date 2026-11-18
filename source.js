@@ -20,6 +20,11 @@ const Source = (() => {
     node.nodeName === '#text'
       ? node.value
       : (node.childNodes || []).map(text).join('')
+  const imageParagraph = (pic) => '<p>' + model.imageTag(pic, pic.path) + '</p>'
+  const isImageParagraph = (node) =>
+    node.tagName === 'p' &&
+    node.childNodes.some((n) => n.tagName === 'img') &&
+    node.childNodes.every((n) => n.tagName === 'img' || (n.nodeName === '#text' && !n.value.trim()))
   function inspect(c) {
     const source = raw(c),
       prev = cache.get(c)
@@ -32,7 +37,7 @@ const Source = (() => {
     function visit(node) {
       const loc = node.sourceCodeLocation
       if (node.tagName === 'h1' && !heading) heading = node
-      if (node.tagName === 'p' && loc) paras.push(node)
+      if (node.tagName === 'p' && loc && !isImageParagraph(node)) paras.push(node)
       if (node.tagName === 'img' && loc) images.push(node)
       if (node.nodeName === '#text' && loc) textNodes.push(node)
       for (const child of node.childNodes || []) visit(child)
@@ -67,7 +72,7 @@ const Source = (() => {
         return
       }
       if (n.tagName === 'p') {
-        lines.push(text(n).replace(/^\u00a0$/, ''))
+        if (!isImageParagraph(n)) lines.push(text(n).replace(/^\u00a0$/, ''))
         return
       }
       for (const child of n.childNodes || []) collect(child)
@@ -90,7 +95,7 @@ const Source = (() => {
   function picRange(node) {
     const parent = node.parentNode,
       only =
-        parent?.tagName === 'figure' &&
+        (parent?.tagName === 'figure' || (parent?.tagName === 'p' && !parent.attrs.length)) &&
         parent.childNodes.every(
           (n) => n === node || (n.nodeName === '#text' && !n.value.trim()),
         )
@@ -111,7 +116,7 @@ const Source = (() => {
       src = raw(c)
     const ops = entries.map(({ row, pic }) => ({
       at: paras[row]?.sourceCodeLocation.endOffset ?? src.length,
-      html: '\n' + model.figure(pic, pic.path),
+      html: '\n' + imageParagraph(pic),
     }))
     let next = src
     for (const { at, html } of ops.reverse().sort((a, b) => b.at - a.at))
@@ -122,42 +127,53 @@ const Source = (() => {
       entries.map((e) => e.pic),
     )
   }
-  function atSentence(c, at, pic) {
-    const node = inspect(c).paras[rowAt(c, at)],
-      src = raw(c),
-      loc = node?.sourceCodeLocation
-    if (!loc || at < loc.startTag.endOffset || at > loc.endOffset)
-      throw Error('请在正文段落中选择插图位置')
-    const fig = model.figure(pic, pic.path)
-    if (
-      at >= (loc.endTag?.startOffset ?? loc.endOffset) ||
-      !src
-        .slice(at, loc.endTag?.startOffset ?? loc.endOffset)
-        .replace(/<[^>]*>/g, '')
-        .trim()
-    ) {
-      splice(c, loc.endOffset, loc.endOffset, '\n' + fig, [pic])
-      return
-    }
-    const active = []
-    function collect(n) {
-      const l = n.sourceCodeLocation
-      if (
-        n.tagName &&
-        l?.endTag &&
-        l.startTag.endOffset <= at &&
-        l.endTag.startOffset >= at
-      ) {
-        active.push(n)
-        for (const child of n.childNodes || []) collect(child)
+  function atCaret(c, at, pic) {
+    const { root, source } = inspect(c)
+    let container = root
+    // A caret in HTML syntax should never split a tag, attribute or entity.
+    while (container.childNodes) {
+      const child = container.childNodes.find((n) => {
+        const l = n.sourceCodeLocation
+        return l && l.startOffset < at && at < l.endOffset
+      })
+      if (!child) break
+      const loc = child.sourceCodeLocation
+      if (child.nodeName === '#text') {
+        const amp = source.lastIndexOf('&', at - 1)
+        if (amp >= loc.startOffset) {
+          const entity = source.slice(amp).match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i)
+          if (entity && at < amp + entity[0].length) at = amp + entity[0].length
+        }
+        if (/[\uDC00-\uDFFF]/.test(source[at])) at++
+        break
       }
+      if (!loc.startTag || ['script', 'style', 'textarea', 'title'].includes(child.tagName)) {
+        at = loc.endOffset
+        break
+      }
+      if (at < loc.startTag.endOffset) {
+        at = loc.startTag.endOffset
+        if (loc.endOffset === at && !loc.endTag) break
+      } else if (loc.endTag && at > loc.endTag.startOffset) {
+        at = loc.endTag.startOffset
+      }
+      container = child
     }
-    collect(node)
-    const close = [...active]
-      .reverse()
-      .map((n) => '</' + n.tagName + '>')
-      .join('')
-    const reopen = active
+    // Close the paragraph and inline styles around the image, then resume them.
+    const split = []
+    while (container !== root && !/^(div|section|article|aside|main|header|footer|nav|blockquote|li|dd|td|th|figure|figcaption)$/.test(container.tagName)) {
+      const loc = container.sourceCodeLocation
+      if (!loc || !loc.startTag) break
+      if (/^(h[1-6]|pre|table|thead|tbody|tfoot|tr|ul|ol|dl|svg|math)$/.test(container.tagName)) {
+        at = loc.endOffset
+        split.length = 0
+      } else if (at === loc.startTag.endOffset) at = loc.startOffset
+      else if (at === (loc.endTag?.startOffset ?? loc.endOffset)) at = loc.endOffset
+      else split.push(container)
+      container = container.parentNode
+    }
+    const close = split.map((n) => '</' + n.tagName + '>').join('')
+    const reopen = split.reverse()
       .map((n) => {
         const a = n.attrs
           .filter((a) => a.name !== 'id')
@@ -166,7 +182,12 @@ const Source = (() => {
         return '<' + n.tagName + a + '>'
       })
       .join('')
-    splice(c, at, at, close + '\n' + fig + '\n' + reopen, [pic])
+    const before = close + (at > 0 ? '\n' : '') + imageParagraph(pic)
+    splice(c, at, at, before + '\n' + reopen, [pic])
+    return at + before.length
+  }
+  function atSentence(c, at, pic) {
+    atCaret(c, at, pic)
   }
   function xml(c, resolve) {
     const { root } = inspect(c)
@@ -224,6 +245,7 @@ const Source = (() => {
     replacePath,
     appendImages,
     atSentence,
+    atCaret,
     xml,
   }
 })()

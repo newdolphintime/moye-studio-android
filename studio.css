@@ -134,6 +134,18 @@ h2 {
   justify-content: space-between;
   flex-shrink: 0;
 }
+.right-click-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+  font-size: 12px;
+  cursor: pointer;
+}
+.right-click-option input {
+  margin: 0;
+}
 .bar button,
 .foot button,
 footer button {
