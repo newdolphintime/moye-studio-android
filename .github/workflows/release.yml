@@ -3,9 +3,22 @@ name: Build desktop release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: desktop-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -29,6 +42,8 @@ jobs:
       ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -43,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          test "$RELEASE_TAG" = "v$(node -p "require('./package.json').version")"
           test "$ARCH" = "$(node -p 'process.arch')"
           cli="$(node -p "require('./node_modules/@electron/packager/package.json').bin['electron-packager']")"
           node "node_modules/@electron/packager/$cli" . Moye --platform="$PLATFORM" --arch="$ARCH" \
@@ -108,6 +123,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" packages/*.zip --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "墨页 ${GITHUB_REF_NAME#v}" \
+          gh release create "$RELEASE_TAG" packages/*.zip --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "墨页 ${RELEASE_TAG#v}" \
             --notes 'Apple 芯片 Mac 下载 darwin-arm64，Intel Mac 下载 darwin-x64，Windows 64 位下载 win32-x64。解压后运行 Moye.app 或 Moye.exe。三个版本均内置 Java 和 EPUBCheck。Mac 包使用临时签名，未经 Apple 公证。'
