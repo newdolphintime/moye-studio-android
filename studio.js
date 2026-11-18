@@ -135,10 +135,12 @@ function preview() {
   if (
     activeChapter !== c.id ||
     pictureKey !== key ||
-    lines.length !== previewLines.length
+    lines.length !== previewLines.length ||
+    (c.pictures.some((p) => p.column !== undefined) &&
+      lines.some((s, i) => s !== previewLines[i]))
   ) {
     const tpl = document.createElement('template')
-    tpl.innerHTML = Book.content(c, (p) => imageURL(p.path, 'page'))
+    tpl.innerHTML = Book.content(c, (p) => imageURL(p.path, 'page'), true)
     tpl.content.querySelectorAll('img').forEach((im) => {
       im.loading = 'lazy'
       im.decoding = 'async'
@@ -662,8 +664,10 @@ actions.pics = async () => {
     p = c.pictures[i],
     op = $('op').value
   if (op === 'rm') c.pictures.splice(i, 1)
-  else if (op === 'move') p.line = line
-  else {
+  else if (op === 'move') {
+    p.line = line
+    delete p.column
+  } else {
     const file = await studioAPI.image()
     if (!file) return
     const m = await studioAPI.meta(file)

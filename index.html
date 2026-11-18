@@ -97,9 +97,21 @@
         <button data-a="adddir" class="add">＋ 添加文件夹</button
         ><select id="dir" aria-label="素材目录"></select>
         <div id="gallery"><div id="tiles"></div></div>
-        <div class="stack"><button data-a="auto">自动排图</button></div>
+        <div class="stack">
+          <button data-a="bookpics">全书插图路径</button
+          ><button data-a="auto">自动排图</button>
+        </div>
       </aside>
     </main>
+    <button
+      id="sentenceplus"
+      hidden
+      type="button"
+      aria-label="在此句后随机插图"
+      title="从当前目录随机插图"
+    >
+      ＋
+    </button>
     <footer>
       <span class="dot"></span><span id="status" role="status">就绪</span>
       <div class="spacer"></div>
@@ -119,5 +131,6 @@
     <script src="book.js"></script>
     <script src="studio.js"></script>
     <script src="find.js"></script>
+    <script src="sentence-pictures.js"></script>
   </body>
 </html>

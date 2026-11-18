@@ -67,7 +67,7 @@
     }
     const doc = $('page').contentDocument
     const target = body
-      ? doc?.getElementsByTagName('p')[line]
+      ? doc?.querySelector('p[data-line="' + line + '"]')
       : doc?.querySelector('h1')
     target?.scrollIntoView({ block: 'center' })
   }

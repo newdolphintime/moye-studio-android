@@ -1,7 +1,7 @@
 {
   "name": "moye-studio",
   "productName": "Moye",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "墨页 · 中文 EPUB 制作工具",
   "author": "Moye Studio",
   "main": "main.js",

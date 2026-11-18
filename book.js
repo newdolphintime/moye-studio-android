@@ -74,7 +74,23 @@ const Book = (() => {
       '"/></figure>'
     )
   }
-  function content(c, url) {
+  function renderLine(text, pictures, url, lineIndex) {
+    const attr = lineIndex === undefined ? '' : ' data-line="' + lineIndex + '"'
+    const para = (s) => '<p' + attr + '>' + (s ? esc(s) : '&#160;') + '</p>'
+    const at = (pic) =>
+      Math.min(text.length, Math.max(0, pic.column ?? text.length))
+    let from = 0,
+      html = ''
+    for (const pic of [...pictures].sort((a, b) => at(a) - at(b))) {
+      const to = at(pic)
+      if (to > from || !html) html += para(text.slice(from, to))
+      html += figure(pic, url(pic))
+      from = to
+    }
+    if (from < text.length || !html) html += para(text.slice(from))
+    return html
+  }
+  function content(c, url, preview = false) {
     const slots = new Map()
     for (const p of c.pictures) {
       if (!slots.has(p.line)) slots.set(p.line, [])
@@ -84,10 +100,8 @@ const Book = (() => {
       heading(c) +
       c.text
         .split('\n')
-        .map(
-          (line, i) =>
-            paragraph(line) +
-            (slots.get(i) || []).map((p) => figure(p, url(p))).join(''),
+        .map((line, i) =>
+          renderLine(line, slots.get(i) || [], url, preview ? i : undefined),
         )
         .join('\n')
     )
@@ -108,7 +122,53 @@ const Book = (() => {
       before.at(-1 - end) === after.at(-1 - end)
     )
       end++
+    // Rebase sentence anchors on the edited character range, including inserted newlines.
+    if (c.pictures.some((p) => p.column !== undefined)) {
+      let prefix = 0,
+        suffix = 0
+      const old = c.text
+      while (
+        prefix < Math.min(old.length, text.length) &&
+        old[prefix] === text[prefix]
+      )
+        prefix++
+      while (
+        suffix < Math.min(old.length, text.length) - prefix &&
+        old[old.length - 1 - suffix] === text[text.length - 1 - suffix]
+      )
+        suffix++
+      const starts = (lines) => {
+        let pos = 0
+        return lines.map((s) => {
+          const start = pos
+          pos += s.length + 1
+          return start
+        })
+      }
+      const previous = starts(before),
+        next = starts(after)
+      for (const pic of c.pictures) {
+        if (pic.column === undefined) continue
+        const pos = previous[pic.line] + pic.column
+        const target =
+          pos <= prefix
+            ? pos
+            : pos >= old.length - suffix
+              ? pos + text.length - old.length
+              : text.length - suffix
+        let lo = 0,
+          hi = next.length
+        while (lo + 1 < hi) {
+          const mid = Math.floor((lo + hi) / 2)
+          if (next[mid] <= target) lo = mid
+          else hi = mid
+        }
+        pic.line = lo
+        pic.column = target - next[lo]
+      }
+    }
     for (const p of c.pictures) {
+      if (p.column !== undefined) continue
       if (p.line >= before.length - end) p.line += after.length - before.length
       else if (p.line >= start)
         p.line = Math.min(p.line, Math.max(0, after.length - end - 1))

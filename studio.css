@@ -424,3 +424,43 @@ body {
   outline: 1px solid #888;
   outline-offset: -1px;
 }
+#sentenceplus {
+  position: fixed;
+  z-index: 3;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #222;
+  color: white;
+  box-shadow: 0 1px 6px #0005;
+  font: 20px/24px sans-serif;
+}
+#sentenceMirror {
+  position: fixed;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border: 0;
+  margin: 0;
+}
+#bookpictures {
+  max-height: 55vh;
+  overflow: auto;
+}
+.pathrow {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 5px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #ddd;
+}
+.pathrow small {
+  display: block;
+  overflow-wrap: anywhere;
+}
