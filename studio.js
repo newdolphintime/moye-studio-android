@@ -28,6 +28,7 @@ const label = (name, input) => '<label>' + name + input + '</label>'
 const field = (id, value = '') =>
   '<input id="' + id + '" value="' + esc(value) + '">'
 function mark(v = true) {
+  if (v) document.dispatchEvent(new Event('bookchange'))
   dirty = v
   studioAPI.dirty(v)
   $('dirty').textContent = v ? '已修改' : ''
@@ -108,6 +109,7 @@ function change() {
   paintGallery()
 }
 function render() {
+  document.dispatchEvent(new Event('bookchange'))
   styleMode(false)
   $('bookname').textContent = book.title
   rebuildUsed()
@@ -376,6 +378,10 @@ async function save(as = false) {
   }
 }
 actions.save = () => save()
+actions.exportText = async () => {
+  const file = await studioAPI.exportText(book)
+  if (file) status('已另存 UTF-8 文本 · ' + file)
+}
 actions.import = async () => {
   let data = await studioAPI.importText('auto', false)
   if (!data) return

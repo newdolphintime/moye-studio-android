@@ -14,6 +14,13 @@
       <b class="brand"><i>墨</i> 墨页</b><span class="divider"></span
       ><strong id="bookname"></strong><small id="dirty"></small>
       <div class="spacer"></div>
+      <button
+        id="searchtoggle"
+        aria-expanded="false"
+        title="全书搜索 (Ctrl / ⌘ + F)"
+      >
+        搜索
+      </button>
       <button data-a="project">项目</button
       ><button data-a="import">导入 TXT</button
       ><button data-a="save">保存</button
@@ -21,7 +28,24 @@
     </header>
     <main>
       <aside class="chapters">
-        <h2>章节目录 <span id="count"></span></h2>
+        <h2><span id="sideheading">章节目录</span> <span id="count"></span></h2>
+        <div id="searchpane" hidden>
+          <input
+            type="search"
+            id="query"
+            aria-label="全书搜索"
+            placeholder="搜索章名或正文"
+          />
+          <label class="searchmodes"
+            ><input type="checkbox" id="regexmode" />正则表达式</label
+          >
+          <span id="searchstatus" role="status"></span>
+          <div id="hits"></div>
+          <div class="pages" hidden>
+            <button id="prevhits">上一页</button
+            ><button id="nexthits">下一页</button>
+          </div>
+        </div>
         <div id="chaplist"></div>
         <div class="stack">
           <button data-a="chaptertools">章节操作</button
@@ -30,7 +54,7 @@
       </aside>
       <section class="editor">
         <div class="bar">
-          <h2>正文编辑</h2>
+          <h2>TXT 正文编辑</h2>
           <button data-a="meta">书籍信息</button>
         </div>
         <input id="ctitle" aria-label="章节标题" /><textarea
@@ -52,7 +76,10 @@
           ></textarea>
         </div>
         <div class="foot">
-          <span id="pos"></span><button data-a="pics">本章插图</button>
+          <span id="pos"></span>
+          <div class="spacer"></div>
+          <button data-a="exportText">另存 TXT</button
+          ><button data-a="pics">本章插图</button>
         </div>
       </section>
       <section class="preview">
@@ -91,5 +118,6 @@
     </dialog>
     <script src="book.js"></script>
     <script src="studio.js"></script>
+    <script src="find.js"></script>
   </body>
 </html>

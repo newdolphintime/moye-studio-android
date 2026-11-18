@@ -3,8 +3,8 @@
 }
 body {
   margin: 0;
-  background: #f6f5ef;
-  color: #282d25;
+  background: #f5f5f5;
+  color: #2b2b2b;
   font:
     14px -apple-system,
     BlinkMacSystemFont,
@@ -26,8 +26,8 @@ footer,
 header {
   height: 68px;
   padding: 0 20px;
-  background: #fdfdf9;
-  border-bottom: 1px solid #d7d9ce;
+  background: #fdfdfd;
+  border-bottom: 1px solid #d8d8d8;
 }
 .brand {
   font:
@@ -38,14 +38,14 @@ header {
 }
 .brand i {
   font: 600 20px serif;
-  background: #375947;
+  background: #515151;
   color: #fff;
   padding: 6px;
   border-radius: 7px;
 }
 .divider {
   height: 22px;
-  border-left: 1px solid #c9ccbe;
+  border-left: 1px solid #cacaca;
   margin: 0 8px;
 }
 .spacer {
@@ -60,7 +60,7 @@ header {
 small,
 .foot,
 footer {
-  color: #697160;
+  color: #6e6e6e;
 }
 button,
 select,
@@ -74,18 +74,18 @@ select {
   cursor: pointer;
 }
 button {
-  background: #fafbf6;
-  border: 1px solid #cbd0c3;
+  background: #fafafa;
+  border: 1px solid #cecece;
   border-radius: 6px;
   padding: 7px 11px;
 }
 button:hover {
-  background: #e8eddf;
+  background: #ebebeb;
 }
 button.primary {
-  background: #375947;
+  background: #515151;
   color: white;
-  border-color: #375947;
+  border-color: #515151;
 }
 button:disabled {
   opacity: 0.55;
@@ -101,11 +101,11 @@ main > aside {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border-right: 1px solid #d7d9ce;
+  border-right: 1px solid #d8d8d8;
 }
 .chapters {
   width: 16%;
-  background: #eeefe7;
+  background: #eeeeee;
 }
 .editor {
   flex: 1;
@@ -113,12 +113,12 @@ main > aside {
 }
 .preview {
   flex: 1.02;
-  background: #f7f5ee;
+  background: #f5f5f5;
 }
 .library {
   width: 20%;
   max-width: 310px;
-  background: #f4f5ed;
+  background: #f4f4f4;
 }
 h2 {
   font-size: 14px;
@@ -142,7 +142,7 @@ footer button {
 }
 #count {
   font-size: 12px;
-  color: #77816f;
+  color: #7e7e7e;
 }
 #chaplist {
   flex: 1;
@@ -161,15 +161,15 @@ footer button {
   background: transparent;
 }
 #chaplist .current {
-  background: #dce6d7;
-  color: #254b38;
+  background: #e3e3e3;
+  color: #424242;
   font-weight: 650;
 }
 .stack {
   display: grid;
   gap: 6px;
   padding: 12px;
-  border-top: 1px solid #d6dacd;
+  border-top: 1px solid #d8d8d8;
 }
 .stack button,
 .add {
@@ -177,7 +177,7 @@ footer button {
 }
 #ctitle {
   border: 0;
-  border-bottom: 1px solid #e6e8df;
+  border-bottom: 1px solid #e7e7e7;
   font: 600 21px serif;
   padding: 16px;
   margin: 0 16px;
@@ -210,7 +210,7 @@ footer button {
 select,
 input,
 textarea {
-  border: 1px solid #cbd0c3;
+  border: 1px solid #cecece;
   border-radius: 5px;
   background: #fff;
   padding: 7px;
@@ -240,7 +240,7 @@ textarea {
   width: 100%;
   height: 70px;
   object-fit: cover;
-  background: #e6e8e0;
+  background: #e7e7e7;
   border-radius: 3px;
 }
 .tile span {
@@ -251,19 +251,19 @@ textarea {
   white-space: nowrap;
 }
 .used {
-  box-shadow: inset 0 0 0 2px #4e7557;
+  box-shadow: inset 0 0 0 2px #6b6b6b;
 }
 footer {
   padding: 5px 14px;
-  background: #e9ede3;
-  border-top: 1px solid #d1d8c9;
+  background: #ebebeb;
+  border-top: 1px solid #d5d5d5;
   font-size: 12px;
   min-height: 32px;
 }
 .dot {
   width: 6px;
   height: 6px;
-  background: #5f805c;
+  background: #777777;
   border-radius: 100%;
 }
 #status {
@@ -273,17 +273,17 @@ footer {
   text-overflow: ellipsis;
 }
 dialog {
-  border: 1px solid #c8d0c2;
+  border: 1px solid #cdcdcd;
   border-radius: 12px;
   padding: 24px;
   width: min(640px, 86vw);
   max-height: 86vh;
-  color: #283225;
-  background: #fafbf6;
-  box-shadow: 0 15px 60px #1a2b1933;
+  color: #2f2f2f;
+  background: #fafafa;
+  box-shadow: 0 15px 60px #26262633;
 }
 dialog::backdrop {
-  background: #1a281d55;
+  background: #24242455;
 }
 dialog h2 {
   font-size: 20px;
@@ -316,7 +316,7 @@ pre {
   max-height: 32vh;
   overflow: auto;
   font: 13px/1.6 inherit;
-  background: #eef1e8;
+  background: #f0f0f0;
   padding: 10px;
   border-radius: 6px;
 }
@@ -328,7 +328,7 @@ pre {
 }
 .path {
   overflow-wrap: anywhere;
-  color: #67705e;
+  color: #6d6d6d;
   font-size: 12px;
 }
 .row {
@@ -361,4 +361,66 @@ pre {
 }
 #csspane .row button {
   font-size: 12px;
+}
+
+body {
+  accent-color: #222;
+}
+::selection {
+  color: white;
+  background: #333;
+}
+#searchpane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+#query {
+  width: 100%;
+}
+.searchmodes {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+}
+#searchstatus {
+  font-size: 12px;
+  color: #555;
+}
+#hits {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+#hits button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  margin-bottom: 5px;
+}
+#hits strong,
+#hits span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#hits strong {
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+#hits mark {
+  background: #333;
+  color: white;
+}
+.pages {
+  display: flex;
+  justify-content: space-between;
+}
+#bodytext:focus-visible,
+#ctitle:focus-visible {
+  outline: 1px solid #888;
+  outline-offset: -1px;
 }

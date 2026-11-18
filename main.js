@@ -120,6 +120,22 @@ const methods = {
     projectPath = p
     return true
   },
+  async exportText(book) {
+    const { filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: (book.title || '小说') + '-编辑版.txt',
+      filters: [{ name: 'TXT 文本', extensions: ['txt'] }],
+    })
+    if (!filePath) return
+    const text = book.chapters.map((c) => c.title + '\n' + c.text).join('\n')
+    const temp = filePath + '.' + crypto.randomUUID() + '.tmp'
+    try {
+      await f.writeFile(temp, text, 'utf8')
+      await f.rename(temp, filePath)
+    } finally {
+      await f.rm(temp, { force: true })
+    }
+    return filePath
+  },
   async importText(encoding, again) {
     const p = again
       ? importPath
@@ -300,7 +316,7 @@ app.whenReady().then(() => {
     minWidth: 980,
     minHeight: 660,
     title: '墨页 · EPUB 制作工具',
-    backgroundColor: '#f4f3ed',
+    backgroundColor: '#f4f4f4',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       sandbox: true,

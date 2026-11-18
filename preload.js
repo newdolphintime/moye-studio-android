@@ -6,6 +6,7 @@ for (const k of [
   'open',
   'save',
   'importText',
+  'exportText',
   'folder',
   'css',
   'image',
