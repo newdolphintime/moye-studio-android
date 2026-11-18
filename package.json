@@ -1,0 +1,19 @@
+{
+  "name": "moye-studio",
+  "productName": "Moye",
+  "version": "1.0.0",
+  "description": "墨页 · 中文 EPUB 制作工具",
+  "author": "Moye Studio",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "yazl": "3.3.1",
+    "image-size": "2.0.2"
+  },
+  "devDependencies": {
+    "electron": "45.3.3",
+    "@electron/packager": "20.3.0"
+  }
+}

@@ -1,0 +1,329 @@
+'use strict'
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  nativeImage,
+  protocol,
+} = require('electron')
+const fs = require('node:fs'),
+  f = fs.promises,
+  path = require('node:path'),
+  crypto = require('node:crypto')
+const { imageSizeFromFile } = require('image-size/fromFile')
+const { exportBook } = require('./epub')
+const ext = /\.(jpg|jpeg|png|gif|webp)$/i
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'moye',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+])
+let win,
+  modified = false,
+  projectPath = '',
+  importPath = '',
+  busy = false,
+  scanId = 0
+const allowed = new Set(),
+  fingerprints = new Map(),
+  thumbs = new Map()
+const imageFilter = {
+  name: '图片',
+  extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+}
+async function choose(filters, dir = false) {
+  const r = await dialog.showOpenDialog(win, {
+    properties: [dir ? 'openDirectory' : 'openFile'],
+    filters: dir ? [] : filters,
+  })
+  return r.filePaths[0] || null
+}
+function grantBook(b) {
+  for (const c of b.chapters)
+    for (const pic of c.pictures) allowed.add(pic.path)
+  if (b.cover) allowed.add(b.cover)
+}
+async function meta(p) {
+  if (!allowed.has(p)) throw Error('请先选择图片目录')
+  const s = await f.stat(p),
+    key = p + '|' + s.size + '|' + s.mtimeMs
+  if (fingerprints.has(key)) return fingerprints.get(key)
+  const hash = crypto.createHash('sha256')
+  for await (const chunk of fs.createReadStream(p)) hash.update(chunk)
+  const { width, height } = await imageSizeFromFile(p)
+  const result = { path: p, hash: hash.digest('hex'), width, height }
+  fingerprints.set(key, result)
+  return result
+}
+async function scan(dir, visit) {
+  const handle = await f.opendir(dir)
+  for await (const e of handle) {
+    if (e.isFile() && ext.test(e.name)) {
+      const p = path.join(dir, e.name)
+      allowed.add(p)
+      if ((await visit(p)) === false) break
+    }
+  }
+}
+const methods = {
+  reset() {
+    projectPath = ''
+    importPath = ''
+    allowed.clear()
+    fingerprints.clear()
+    scanId++
+  },
+  dirty(v) {
+    modified = !!v
+  },
+  async open() {
+    const p = await choose([{ name: '墨页项目', extensions: ['moye'] }])
+    if (!p) return
+    const b = JSON.parse(await f.readFile(p, 'utf8'))
+    if (
+      b.version !== 1 ||
+      !Array.isArray(b.dirs) ||
+      !b.chapters?.length ||
+      b.chapters.some(
+        (c) => typeof c.text !== 'string' || !Array.isArray(c.pictures),
+      )
+    )
+      throw Error('无法识别项目文件')
+    grantBook(b)
+    projectPath = p
+    return b
+  },
+  async save(b, as) {
+    let p = projectPath
+    if (as || !p)
+      p = (
+        await dialog.showSaveDialog(win, {
+          defaultPath: (b.title || '作品') + '.moye',
+          filters: [{ name: '墨页项目', extensions: ['moye'] }],
+        })
+      ).filePath
+    if (!p) return false
+    const tmp = p + '.' + crypto.randomUUID() + '.tmp'
+    try {
+      await f.writeFile(tmp, JSON.stringify(b))
+      await f.rename(tmp, p)
+    } finally {
+      await f.rm(tmp, { force: true })
+    }
+    projectPath = p
+    return true
+  },
+  async importText(encoding, again) {
+    const p = again
+      ? importPath
+      : await choose([{ name: 'TXT 小说', extensions: ['txt'] }])
+    if (!p) return
+    const bytes = await f.readFile(p)
+    let codec = encoding
+    if (codec === 'auto') {
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        codec = 'utf-8'
+      } catch {
+        codec = 'gb18030'
+      }
+    }
+    importPath = p
+    return {
+      text: new TextDecoder(codec).decode(bytes),
+      codec,
+      name: path.parse(p).name,
+    }
+  },
+  folder: () => choose([], true),
+  css: async () => {
+    const p = await choose([{ name: '样式表', extensions: ['css'] }])
+    return p && f.readFile(p, 'utf8')
+  },
+  image: async () => {
+    const p = await choose([imageFilter])
+    if (p) allowed.add(p)
+    return p
+  },
+  async browse(dir, token) {
+    const current = ++scanId
+    let batch = []
+    if (!dir) return
+    await scan(dir, async (p) => {
+      if (current !== scanId) return false
+      batch.push(p)
+      if (batch.length === 256) {
+        win.webContents.send('batch', { token, paths: batch })
+        batch = []
+      }
+    })
+    if (batch.length && current === scanId)
+      win.webContents.send('batch', { token, paths: batch })
+  },
+  stop() {
+    scanId++
+  },
+  meta,
+  async plan(dirs, used, count) {
+    const picked = [],
+      seen = new Set(used)
+    for (const dir of dirs) {
+      const paths = []
+      await scan(dir, (p) => {
+        paths.push(p)
+      })
+      for (let i = paths.length - 1; i >= 0 && picked.length < count; i--) {
+        const j = crypto.randomInt(i + 1)
+        ;[paths[i], paths[j]] = [paths[j], paths[i]]
+        let pic
+        try {
+          pic = await meta(paths[i])
+        } catch {
+          continue
+        }
+        if (!seen.has(pic.hash)) {
+          picked.push(pic)
+          seen.add(pic.hash)
+        }
+      }
+      if (picked.length >= count) break
+    }
+    return picked
+  },
+  async estimate(b, compressed) {
+    let size = Buffer.byteLength(b.chapters.map((c) => c.text).join('')) * 0.45
+    for (const p of new Set(
+      [
+        b.cover,
+        ...b.chapters.flatMap((c) => c.pictures.map((p) => p.path)),
+      ].filter(Boolean),
+    )) {
+      size += (await f.stat(p)).size * (compressed ? 0.65 : 1)
+    }
+    return Math.round(size)
+  },
+  async export(b, compress) {
+    const target = (
+      await dialog.showSaveDialog(win, {
+        defaultPath: b.title + '.epub',
+        filters: [{ name: 'EPUB', extensions: ['epub'] }],
+      })
+    ).filePath
+    if (!target) return
+    busy = true
+    try {
+      return await exportBook(b, target, compress, (m) =>
+        win.webContents.send('progress', m),
+      )
+    } finally {
+      busy = false
+    }
+  },
+  async relinkDir(b, old, dir) {
+    const changes = []
+    for (const c of b.chapters)
+      for (const pic of c.pictures) {
+        if (path.dirname(pic.path) !== old) continue
+        const p = path.join(dir, path.basename(pic.path))
+        allowed.add(p)
+        const m = await meta(p)
+        if (m.hash !== pic.hash) throw Error('文件内容不一致：' + p)
+        changes.push([pic.path, p])
+      }
+    if (b.cover && path.dirname(b.cover) === old) {
+      const p = path.join(dir, path.basename(b.cover))
+      await imageSizeFromFile(p)
+      allowed.add(p)
+      changes.push([b.cover, p])
+    }
+    return changes
+  },
+}
+for (const [name, fn] of Object.entries(methods))
+  ipcMain.handle(name, (_, ...args) => fn(...args))
+let active = 0
+app.whenReady().then(() => {
+  protocol.handle('moye', async (req) => {
+    const url = new URL(req.url),
+      p = url.searchParams.get('path'),
+      w = url.hostname === 'large' ? 1400 : url.hostname === 'page' ? 850 : 180
+    if (!allowed.has(p)) return new Response(null, { status: 403 })
+    try {
+      const stat = await f.stat(p),
+        key = JSON.stringify([p, stat.mtimeMs, stat.size, w])
+      while (active >= 3) {
+        if (req.signal.aborted) return new Response(null, { status: 499 })
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      if (req.signal.aborted) return new Response(null, { status: 499 })
+      active++
+      try {
+        let bytes = thumbs.get(key)
+        if (!bytes) {
+          await imageSizeFromFile(p)
+          const im = await nativeImage.createThumbnailFromPath(p, {
+            width: w,
+            height: w,
+          })
+          bytes = im.toPNG()
+          if (!bytes.length) throw Error('坏图')
+          if (bytes.length < 4000000) {
+            thumbs.set(key, bytes)
+            while (
+              thumbs.size > 160 ||
+              [...thumbs.values()].reduce((n, b) => n + b.length, 0) >
+                48 * 1024 * 1024
+            )
+              thumbs.delete(thumbs.keys().next().value)
+          }
+        }
+        return new Response(bytes, {
+          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' },
+        })
+      } finally {
+        active--
+      }
+    } catch {
+      return new Response(null, { status: 404 })
+    }
+  })
+  win = new BrowserWindow({
+    width: 1510,
+    height: 930,
+    minWidth: 980,
+    minHeight: 660,
+    title: '墨页 · EPUB 制作工具',
+    backgroundColor: '#f4f3ed',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      sandbox: true,
+      contextIsolation: true,
+    },
+  })
+  win.setMenuBarVisibility(false)
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  win.loadFile('index.html')
+  win.on('close', (e) => {
+    if (
+      busy ||
+      (modified &&
+        dialog.showMessageBoxSync(win, {
+          type: 'question',
+          message: '项目有未保存的修改，直接关闭？',
+          buttons: ['返回编辑', '放弃修改并关闭'],
+          defaultId: 0,
+          cancelId: 0,
+        }) === 0)
+    )
+      e.preventDefault()
+  })
+})
+app.on('window-all-closed', () => app.quit())

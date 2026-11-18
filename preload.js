@@ -1,0 +1,23 @@
+const { contextBridge, ipcRenderer } = require('electron')
+const api = {}
+for (const k of [
+  'reset',
+  'dirty',
+  'open',
+  'save',
+  'importText',
+  'folder',
+  'css',
+  'image',
+  'browse',
+  'stop',
+  'meta',
+  'plan',
+  'estimate',
+  'export',
+  'relinkDir',
+])
+  api[k] = (...args) => ipcRenderer.invoke(k, ...args)
+for (const k of ['batch', 'progress'])
+  api['on' + k] = (cb) => ipcRenderer.on(k, (_, value) => cb(value))
+contextBridge.exposeInMainWorld('api', api)
