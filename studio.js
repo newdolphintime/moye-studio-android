@@ -84,12 +84,15 @@ function selectChapter(i, at = 0) {
   ci = i
   line = at
   $('ctitle').value = chapter().title
-  $('bodytext').value = chapter().text
+  const c = chapter()
+  if (c.source === undefined) Source.update(c, Source.raw(c))
+  $('bodytext').value = Source.raw(c)
   chapterList()
   drawPos()
   preview()
   if (at) {
-    const offset = chapter().text.split('\n').slice(0, at).join('\n').length + 1
+    const offset =
+      Source.inspect(chapter()).paras[at]?.sourceCodeLocation.startOffset ?? 0
     $('bodytext').focus()
     $('bodytext').setSelectionRange(offset, offset)
     $('bodytext').scrollTop =
@@ -102,6 +105,9 @@ function drawPos() {
     '第 ' + (line + 1) + ' 段 · ' + chapter().pictures.length + ' 张插图'
 }
 function change() {
+  if ($('bodytext').value !== Source.raw(chapter()))
+    $('bodytext').value = Source.raw(chapter())
+  $('ctitle').value = chapter().title
   mark()
   rebuildUsed()
   drawPos()
@@ -130,58 +136,105 @@ function preview() {
     style = doc.querySelector('style')
   if (!style) return
   if (style.textContent !== book.css) style.textContent = book.css
-  const lines = c.text.split('\n'),
-    key = JSON.stringify(c.pictures)
-  if (
-    activeChapter !== c.id ||
-    pictureKey !== key ||
-    lines.length !== previewLines.length ||
-    (c.pictures.some((p) => p.column !== undefined) &&
-      lines.some((s, i) => s !== previewLines[i]))
-  ) {
-    const tpl = document.createElement('template')
-    tpl.innerHTML = Book.content(c, (p) => imageURL(p.path, 'page'), true)
-    tpl.content.querySelectorAll('img').forEach((im) => {
-      im.loading = 'lazy'
-      im.decoding = 'async'
-      im.onerror = () => (im.alt = '图片不可读 · ' + im.alt)
-    })
-    doc.body.replaceChildren(doc.importNode(tpl.content, true))
-    activeChapter = c.id
-    pictureKey = key
-  } else {
-    const title = doc.querySelector('h1')
-    if (title) title.textContent = c.title
-    let ps
-    lines.forEach((s, i) => {
-      if (s !== previewLines[i]) {
-        ps ??= doc.getElementsByTagName('p')
-        ps[i].textContent = s || '\u00a0'
-      }
-    })
+  const src = Source.raw(c)
+  if (activeChapter === c.id && pictureKey === src) return
+  const template = document.createElement('template')
+  template.innerHTML = src
+  template.content
+    .querySelectorAll('script,iframe,object,embed,base,link,meta,form')
+    .forEach((n) => n.remove())
+  template.content.querySelectorAll('img').forEach((im) => {
+    im.setAttribute('src', imageURL(im.getAttribute('src') || '', 'page'))
+    im.removeAttribute('srcset')
+    im.loading = 'lazy'
+    im.decoding = 'async'
+  })
+  // Keep unchanged top-level elements (including already decoded illustrations).
+  let old = doc.body.firstChild
+  for (const node of Array.from(template.content.childNodes)) {
+    if (old && old.isEqualNode(node)) {
+      old = old.nextSibling
+      continue
+    }
+    const next = doc.importNode(node, true)
+    if (old) {
+      const following = old.nextSibling
+      old.replaceWith(next)
+      old = following
+    } else doc.body.append(next)
   }
-  previewLines = lines
+  while (old) {
+    const next = old.nextSibling
+    old.remove()
+    old = next
+  }
+  activeChapter = c.id
+  pictureKey = src
 }
 $('ctitle').oninput = () => {
-  chapter().title = $('ctitle').value
-  mark()
+  const c = chapter(),
+    title = $('ctitle').value,
+    node = Source.inspect(c).heading
+  if (node?.sourceCodeLocation.endTag)
+    Source.splice(
+      c,
+      node.sourceCodeLocation.startTag.endOffset,
+      node.sourceCodeLocation.endTag.startOffset,
+      Book.esc(title),
+    )
+  else Source.splice(c, 0, 0, '<h1>' + Book.esc(title) + '</h1>\n')
+  $('bodytext').value = c.source
   chapterList()
+  mark()
   preview()
 }
 function cursor() {
-  line =
-    $('bodytext').value.slice(0, $('bodytext').selectionStart).split('\n')
-      .length - 1
+  line = Source.rowAt(chapter(), $('bodytext').selectionStart)
   drawPos()
 }
 for (const ev of ['click', 'keyup', 'select'])
   $('bodytext').addEventListener(ev, cursor)
 $('bodytext').oninput = () => {
-  Book.edit(chapter(), $('bodytext').value)
+  Source.update(chapter(), $('bodytext').value)
+  for (const pic of chapter().pictures) {
+    if (pic.hash.startsWith('path:') && known.has(pic.path))
+      Object.assign(pic, known.get(pic.path))
+  }
+  $('ctitle').value = chapter().title
+  chapterList()
+  rebuildUsed()
+  paintGallery()
   cursor()
   mark()
   clearTimeout(paintTimer)
-  paintTimer = setTimeout(preview, 100)
+  paintTimer = setTimeout(async () => {
+    preview()
+    const current = chapter()
+    const unresolved = current.pictures.filter((p) =>
+      p.hash?.startsWith('path:'),
+    )
+    if (!unresolved.length) return
+    for (const pic of unresolved) {
+      try {
+        const meta = await studioAPI.sourceImage(pic.path)
+        known.set(pic.path, meta)
+        if (!current.pictures.includes(pic)) continue
+        Object.assign(pic, meta)
+        if (chapter() === current) {
+          const src = imageURL(pic.path, 'page')
+          for (const img of $('page').contentDocument?.images || []) {
+            if (img.getAttribute('src') === src && !img.naturalWidth)
+              img.src = src + '&reload=1'
+          }
+        }
+      } catch (error) {
+        if (chapter() === current && current.pictures.includes(pic))
+          status('图片不可读：' + pic.path)
+      }
+    }
+    rebuildUsed()
+    paintGallery()
+  }, 100)
 }
 function directories() {
   const sel = $('dir')
@@ -292,6 +345,7 @@ function paintGallery() {
   })()
 }
 async function photo(p) {
+  await resolveSourcePictures()
   const m = await studioAPI.meta(p),
     hit = used.get(m.hash)
   const promise = modal(
@@ -320,14 +374,44 @@ async function photo(p) {
     selectChapter(hit.c, hit.p.line)
     return
   }
-  chapter().pictures.push({ ...m, line })
+  Source.appendImages(chapter(), [{ row: line, pic: m }])
   change()
+  focusPictureCode(m.path)
+}
+function focusPictureCode(path) {
+  const node = Source.inspect(chapter()).images.find(
+    (n) => Source.attr(n, 'src') === path,
+  )
+  if (!node) return
+  styleMode(false)
+  const el = $('bodytext'),
+    loc = node.sourceCodeLocation
+  el.focus()
+  el.setSelectionRange(loc.startOffset, loc.endOffset)
+  cursor()
+}
+async function resolveSourcePictures() {
+  const pending = new Map()
+  for (const c of book.chapters)
+    for (const pic of c.pictures) {
+      if (!pic.hash?.startsWith('path:')) continue
+      let m = pending.get(pic.path)
+      if (!m) {
+        m = await studioAPI.sourceImage(pic.path)
+        pending.set(pic.path, m)
+        known.set(pic.path, m)
+      }
+      Object.assign(pic, m)
+    }
+  rebuildUsed()
 }
 const actions = {}
 async function run(fn) {
   if (busy) return
   busy = true
   try {
+    if ([actions.auto, actions.export].includes(fn))
+      await resolveSourcePictures()
     await fn()
   } catch (e) {
     await note('操作未完成', e.message)
@@ -502,24 +586,43 @@ actions.chaptertools = async () => {
     arr = book.chapters,
     op = $('op').value
   if (op === 'split') {
-    const lines = c.text.split('\n'),
-      n = Book.chapter(
-        $('newtitle').value || '新章节',
-        lines.slice(line).join('\n'),
-      )
-    n.pictures = c.pictures
-      .filter((p) => p.line >= line)
-      .map((p) => ({ ...p, line: p.line - line }))
-    c.pictures = c.pictures.filter((p) => p.line < line)
-    c.text = lines.slice(0, line).join('\n')
+    const source = Source.raw(c),
+      node = Source.inspect(c).paras[line],
+      at = node?.sourceCodeLocation.startOffset ?? source.length
+    const n = Book.chapter($('newtitle').value || '新章节'),
+      assets = c.pictures.slice()
+    let close = '',
+      reopen = ''
+    for (
+      let parent = node?.parentNode;
+      parent?.tagName;
+      parent = parent.parentNode
+    ) {
+      close += '</' + parent.tagName + '>'
+      reopen =
+        '<' +
+        parent.tagName +
+        parent.attrs
+          .filter((a) => a.name !== 'id')
+          .map((a) => ' ' + a.name + '="' + esc(a.value) + '"')
+          .join('') +
+        '>' +
+        reopen
+    }
+    Source.update(n, Book.heading(n) + '\n' + reopen + source.slice(at), assets)
+    Source.update(c, source.slice(0, at) + close)
     arr.splice(++ci, 0, n)
   } else if (op === 'merge') {
     if (!ci) throw Error('本章前面没有章节')
-    const prev = arr[ci - 1],
-      offset = prev.text.split('\n').length
-    prev.text += '\n' + c.title + '\n' + c.text
-    prev.pictures.push(
-      ...c.pictures.map((p) => ({ ...p, line: p.line + offset + 1 })),
+    const prev = arr[ci - 1]
+    Source.update(
+      prev,
+      Source.raw(prev) +
+        '\n' +
+        Source.raw(c)
+          .replace(/<h1(?=[\s>])/i, '<h2')
+          .replace(/<\/h1>/i, '</h2>'),
+      c.pictures,
     )
     arr.splice(ci--, 1)
   } else {
@@ -612,7 +715,11 @@ actions.dirs = async () => {
     if (!dir) return
     const map = new Map(await studioAPI.relinkDir(book, d.path, dir))
     for (const c of book.chapters)
-      for (const pic of c.pictures) pic.path = map.get(pic.path) || pic.path
+      for (let i = 0; i < c.pictures.length; i++) {
+        const pic = c.pictures[i],
+          path = map.get(pic.path)
+        if (path) Source.replacePath(c, i, path, { ...pic, path })
+      }
     book.cover = map.get(book.cover) || book.cover
     d.path = dir
   }
@@ -625,57 +732,6 @@ actions.dirs = async () => {
   }
   change()
   directories()
-}
-actions.pics = async () => {
-  const c = chapter()
-  if (!c.pictures.length)
-    return note(
-      '本章插图',
-      '本章还没有插图。在正文放置光标后，从素材库选择图片即可插入。',
-    )
-  if (
-    !(await modal(
-      '管理本章插图',
-      label(
-        '图片',
-        '<select id="pi">' +
-          c.pictures
-            .map(
-              (p, i) =>
-                '<option value="' +
-                i +
-                '">第 ' +
-                (p.line + 1) +
-                ' 段 · ' +
-                esc(base(p.path)) +
-                '</option>',
-            )
-            .join('') +
-          '</select>',
-      ) +
-        label(
-          '操作',
-          '<select id="op"><option value="move">移动到当前选中段落</option><option value="replace">选择文件替换 / 重新定位</option><option value="rm">移除图片</option></select>',
-        ),
-    ))
-  )
-    return
-  const i = +$('pi').value,
-    p = c.pictures[i],
-    op = $('op').value
-  if (op === 'rm') c.pictures.splice(i, 1)
-  else if (op === 'move') {
-    p.line = line
-    delete p.column
-  } else {
-    const file = await studioAPI.image()
-    if (!file) return
-    const m = await studioAPI.meta(file)
-    if (m.hash !== p.hash && used.has(m.hash))
-      throw Error('这张图片已在项目中使用')
-    Object.assign(p, m)
-  }
-  change()
 }
 actions.auto = async () => {
   if (!book.dirs.some((d) => d.enabled)) throw Error('请先添加并启用素材目录')
@@ -713,9 +769,11 @@ actions.auto = async () => {
     slots = []
   for (const c of $('scope').value === 'all' ? book.chapters : [chapter()]) {
     const occupied = new Set(c.pictures.map((p) => p.line))
-    c.text.split('\n').forEach((s, i) => {
-      if (s.trim() && !occupied.has(i)) slots.push([c, i])
-    })
+    Source.inspect(c)
+      .paras.map(Source.text)
+      .forEach((s, i) => {
+        if (s.trim() && !occupied.has(i)) slots.push([c, i])
+      })
   }
   status('正在筛选未使用的图片…')
   const picked = slots.length
@@ -755,15 +813,28 @@ actions.auto = async () => {
     status('已取消排图')
     return
   }
+  const batches = new Map()
   for (const {
     p,
-    slot: [c, i],
-  } of plan)
-    c.pictures.push({ ...p, line: i })
+    slot: [c, row],
+  } of plan) {
+    if (!batches.has(c)) batches.set(c, [])
+    batches.get(c).push({ pic: p, row })
+  }
+  for (const [c, entries] of batches) Source.appendImages(c, entries)
   change()
   status('已插入 ' + plan.length + ' 张图片')
 }
 actions.export = async () => {
+  const seen = new Set()
+  for (const c of book.chapters)
+    for (const p of c.pictures) {
+      if (seen.has(p.hash))
+        throw Error(
+          '正文中存在重复插图，请在已插入图片列表删除重复项：' + p.path,
+        )
+      seen.add(p.hash)
+    }
   const promise = modal(
     '导出 EPUB',
     label(

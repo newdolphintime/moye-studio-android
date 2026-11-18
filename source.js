@@ -1,0 +1,230 @@
+// The source fragment is the editable chapter body. Keep offsets in the original
+// string so an insertion or deletion does not reformat the user's other markup.
+const Source = (() => {
+  const parser =
+    typeof HtmlParser !== 'undefined' ? HtmlParser : require('parse5')
+  const model = typeof Book !== 'undefined' ? Book : require('./book')
+  const cache = new WeakMap()
+  function raw(c) {
+    if (c.source === undefined)
+      c.source = model
+        .content(c, (p) => p.path)
+        .replace(/^<h1[^>]*>/, '<h1>')
+        .replace(/<\/h1>/, '</h1>\n')
+        .replace(/><figure>/g, '>\n<figure>')
+        .replace(/<\/figure></g, '</figure>\n<')
+    return c.source
+  }
+  const attr = (node, key) => node.attrs?.find((a) => a.name === key)?.value
+  const text = (node) =>
+    node.nodeName === '#text'
+      ? node.value
+      : (node.childNodes || []).map(text).join('')
+  function inspect(c) {
+    const source = raw(c),
+      prev = cache.get(c)
+    if (prev?.source === source) return prev
+    const root = parser.parseFragment(source, { sourceCodeLocationInfo: true }),
+      paras = [],
+      images = [],
+      textNodes = []
+    let heading
+    function visit(node) {
+      const loc = node.sourceCodeLocation
+      if (node.tagName === 'h1' && !heading) heading = node
+      if (node.tagName === 'p' && loc) paras.push(node)
+      if (node.tagName === 'img' && loc) images.push(node)
+      if (node.nodeName === '#text' && loc) textNodes.push(node)
+      for (const child of node.childNodes || []) visit(child)
+    }
+    visit(root)
+    const result = { root, source, paras, images, heading, textNodes }
+    cache.set(c, result)
+    return result
+  }
+  function rowAt(c, pos) {
+    const { paras } = inspect(c)
+    let lo = 0,
+      hi = paras.length
+    while (lo < hi) {
+      const m = (lo + hi) >> 1
+      if (paras[m].sourceCodeLocation.startOffset <= pos) lo = m + 1
+      else hi = m
+    }
+    return Math.max(0, lo - 1)
+  }
+  function update(c, source, extra = []) {
+    const assets = new Map([...c.pictures, ...extra].map((p) => [p.path, p]))
+    c.source = source
+    const { paras, images, heading, root } = inspect(c)
+    if (heading) c.title = text(heading)
+    const lines = []
+    function collect(n) {
+      if (n === heading || ['script', 'style', 'img'].includes(n.tagName))
+        return
+      if (n.nodeName === '#text') {
+        if (n.value.trim()) lines.push(n.value)
+        return
+      }
+      if (n.tagName === 'p') {
+        lines.push(text(n).replace(/^\u00a0$/, ''))
+        return
+      }
+      for (const child of n.childNodes || []) collect(child)
+    }
+    collect(root)
+    c.text = lines.join('\n')
+    c.pictures = images.map((n) => {
+      const path = attr(n, 'src') || ''
+      return {
+        ...(assets.get(path) || { path, hash: 'path:' + path }),
+        line: rowAt(c, n.sourceCodeLocation.startOffset),
+      }
+    })
+    return paras.length
+  }
+  function splice(c, a, b, insert, extra) {
+    const s = raw(c)
+    update(c, s.slice(0, a) + insert + s.slice(b), extra)
+  }
+  function picRange(node) {
+    const parent = node.parentNode,
+      only =
+        parent?.tagName === 'figure' &&
+        parent.childNodes.every(
+          (n) => n === node || (n.nodeName === '#text' && !n.value.trim()),
+        )
+    return (only ? parent : node).sourceCodeLocation
+  }
+  function remove(c, i) {
+    const loc = picRange(inspect(c).images[i])
+    splice(c, loc.startOffset, loc.endOffset, '')
+  }
+  function replacePath(c, i, path, meta) {
+    const loc = inspect(c).images[i].sourceCodeLocation.attrs.src
+    splice(c, loc.startOffset, loc.endOffset, 'src="' + model.esc(path) + '"', [
+      meta,
+    ])
+  }
+  function appendImages(c, entries) {
+    const { paras } = inspect(c),
+      src = raw(c)
+    const ops = entries.map(({ row, pic }) => ({
+      at: paras[row]?.sourceCodeLocation.endOffset ?? src.length,
+      html: '\n' + model.figure(pic, pic.path),
+    }))
+    let next = src
+    for (const { at, html } of ops.reverse().sort((a, b) => b.at - a.at))
+      next = next.slice(0, at) + html + next.slice(at)
+    update(
+      c,
+      next,
+      entries.map((e) => e.pic),
+    )
+  }
+  function atSentence(c, at, pic) {
+    const node = inspect(c).paras[rowAt(c, at)],
+      src = raw(c),
+      loc = node?.sourceCodeLocation
+    if (!loc || at < loc.startTag.endOffset || at > loc.endOffset)
+      throw Error('请在正文段落中选择插图位置')
+    const fig = model.figure(pic, pic.path)
+    if (
+      at >= (loc.endTag?.startOffset ?? loc.endOffset) ||
+      !src
+        .slice(at, loc.endTag?.startOffset ?? loc.endOffset)
+        .replace(/<[^>]*>/g, '')
+        .trim()
+    ) {
+      splice(c, loc.endOffset, loc.endOffset, '\n' + fig, [pic])
+      return
+    }
+    const active = []
+    function collect(n) {
+      const l = n.sourceCodeLocation
+      if (
+        n.tagName &&
+        l?.endTag &&
+        l.startTag.endOffset <= at &&
+        l.endTag.startOffset >= at
+      ) {
+        active.push(n)
+        for (const child of n.childNodes || []) collect(child)
+      }
+    }
+    collect(node)
+    const close = [...active]
+      .reverse()
+      .map((n) => '</' + n.tagName + '>')
+      .join('')
+    const reopen = active
+      .map((n) => {
+        const a = n.attrs
+          .filter((a) => a.name !== 'id')
+          .map((a) => ' ' + a.name + '="' + model.esc(a.value) + '"')
+          .join('')
+        return '<' + n.tagName + a + '>'
+      })
+      .join('')
+    splice(c, at, at, close + '\n' + fig + '\n' + reopen, [pic])
+  }
+  function xml(c, resolve) {
+    const { root } = inspect(c)
+    function serialize(n) {
+      if (n.nodeName === '#text') return model.esc(n.value)
+      if (n.nodeName === '#comment') return '<!--' + n.data + '-->'
+      if (!n.tagName) return ''
+      const attrs = n.attrs
+        .map((a) => {
+          const value =
+            n.tagName === 'img' && a.name === 'src' ? resolve(a.value) : a.value
+          if (value === undefined) throw Error('未找到插图：' + a.value)
+          return (
+            ' ' +
+            (a.prefix ? a.prefix + ':' : '') +
+            a.name +
+            '="' +
+            model.esc(value) +
+            '"'
+          )
+        })
+        .join('')
+      const ns =
+        n.namespaceURI &&
+        n.namespaceURI !== n.parentNode?.namespaceURI &&
+        n.namespaceURI !== 'http://www.w3.org/1999/xhtml' &&
+        !n.attrs.some((a) => a.name === 'xmlns')
+          ? ' xmlns="' + n.namespaceURI + '"'
+          : ''
+      return (
+        '<' +
+        n.tagName +
+        attrs +
+        ns +
+        (n.childNodes?.length
+          ? '>' + n.childNodes.map(serialize).join('') + '</' + n.tagName + '>'
+          : ' />')
+      )
+    }
+    const body = root.childNodes.map(serialize).join('')
+    const anchor = 'c-' + c.id
+    return body.includes(' id="' + anchor + '"')
+      ? body
+      : '<section id="' + model.esc(anchor) + '">' + body + '</section>'
+  }
+  return {
+    raw,
+    inspect,
+    attr,
+    text,
+    rowAt,
+    update,
+    splice,
+    remove,
+    replacePath,
+    appendImages,
+    atSentence,
+    xml,
+  }
+})()
+if (typeof module !== 'undefined') module.exports = Source

@@ -54,14 +54,14 @@
       </aside>
       <section class="editor">
         <div class="bar">
-          <h2>TXT 正文编辑</h2>
+          <h2>章节 HTML 源码</h2>
           <button data-a="meta">书籍信息</button>
         </div>
         <input id="ctitle" aria-label="章节标题" /><textarea
           id="bodytext"
           spellcheck="false"
           placeholder="在这里写下正文，或从 TXT 导入一本小说。"
-          aria-label="章节正文"
+          aria-label="章节 HTML 源码"
         ></textarea>
         <div id="csspane" hidden>
           <div class="row">
@@ -79,7 +79,7 @@
           <span id="pos"></span>
           <div class="spacer"></div>
           <button data-a="exportText">另存 TXT</button
-          ><button data-a="pics">本章插图</button>
+          ><button data-a="bookpics">插图列表</button>
         </div>
       </section>
       <section class="preview">
@@ -98,7 +98,7 @@
         ><select id="dir" aria-label="素材目录"></select>
         <div id="gallery"><div id="tiles"></div></div>
         <div class="stack">
-          <button data-a="bookpics">全书插图路径</button
+          <button data-a="bookpics">已插入图片列表</button
           ><button data-a="auto">自动排图</button>
         </div>
       </aside>
@@ -112,6 +112,27 @@
     >
       ＋
     </button>
+    <section id="image-list" aria-label="已插入图片列表" hidden>
+      <div class="bar">
+        <h2>已插入图片 <small id="image-list-count"></small></h2>
+        <button id="fold-images">收起</button>
+      </div>
+      <div id="image-list-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>文件名</th>
+              <th>完整本地路径</th>
+              <th>所在章节</th>
+              <th>段落</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="image-list-body"></tbody>
+        </table>
+        <p id="image-list-empty">当前书籍还没有插图</p>
+      </div>
+    </section>
     <footer>
       <span class="dot"></span><span id="status" role="status">就绪</span>
       <div class="spacer"></div>
@@ -129,6 +150,8 @@
       </form>
     </dialog>
     <script src="book.js"></script>
+    <script src="html-parser.js"></script>
+    <script src="source.js"></script>
     <script src="studio.js"></script>
     <script src="find.js"></script>
     <script src="sentence-pictures.js"></script>

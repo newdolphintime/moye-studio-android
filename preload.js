@@ -13,6 +13,7 @@ for (const k of [
   'browse',
   'stop',
   'meta',
+  'sourceImage',
   'plan',
   'estimate',
   'export',

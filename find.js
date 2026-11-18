@@ -67,7 +67,7 @@
     }
     const doc = $('page').contentDocument
     const target = body
-      ? doc?.querySelector('p[data-line="' + line + '"]')
+      ? doc?.querySelectorAll('p')[line]
       : doc?.querySelector('h1')
     target?.scrollIntoView({ block: 'center' })
   }
@@ -126,10 +126,10 @@
         $('nexthits').disabled = page + 1 >= pages
       }
       w.postMessage({
-        chapters: book.chapters.map(({ id, title, text }) => ({
-          id,
-          title,
-          text,
+        chapters: book.chapters.map((c) => ({
+          id: c.id,
+          title: c.title,
+          text: Source.raw(c),
         })),
         query,
         regex: $('regexmode').checked,

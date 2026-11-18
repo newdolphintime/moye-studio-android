@@ -5,7 +5,8 @@ const fs = require('node:fs'),
 const { pipeline } = require('node:stream/promises'),
   { execFile } = require('node:child_process')
 const yazl = require('yazl'),
-  Book = require('./book')
+  Book = require('./book'),
+  Source = require('./source')
 const { nativeImage, app } = require('electron')
 const { imageSizeFromFile } = require('image-size/fromFile')
 const types = {
@@ -134,7 +135,11 @@ async function exportBook(book, target, compress, report) {
         page(
           group[0].title,
           group
-            .map((c) => Book.content(c, (p) => mapped.get(p.path)))
+            .map((c) =>
+              c.source === undefined
+                ? Book.content(c, (p) => mapped.get(p.path))
+                : Source.xml(c, (path) => mapped.get(path)),
+            )
             .join('\n'),
         ),
       )

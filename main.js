@@ -187,6 +187,13 @@ const methods = {
     scanId++
   },
   meta,
+  async sourceImage(p) {
+    if (!path.isAbsolute(p) || !ext.test(p))
+      throw Error('插图需要本地图片的绝对路径：' + p)
+    await imageSizeFromFile(p)
+    allowed.add(p)
+    return meta(p)
+  },
   async plan(dirs, used, count) {
     const picked = [],
       seen = new Set(used)
