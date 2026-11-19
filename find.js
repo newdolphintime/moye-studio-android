@@ -66,7 +66,7 @@
       mirror.remove()
     }
     if (body) scrollPreviewTo(r.start)
-    else $('page').contentDocument?.querySelector('h1')?.scrollIntoView({ block: 'center' })
+    else $('page')?.contentDocument?.querySelector('h1')?.scrollIntoView({ block: 'center' })
   }
   function refresh(reset = true) {
     stop()

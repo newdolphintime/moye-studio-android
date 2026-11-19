@@ -17,7 +17,6 @@ let activeChapter = '',
   previewAnchors,
   pictureKey = '',
   used = new Map(),
-  assetHistory = new Map(),
   tileVersion = 0
 const chapter = () => book.chapters[ci],
   status = (s) => {
@@ -65,22 +64,16 @@ const note = (title, msg) => modal(title, '<pre>' + esc(msg) + '</pre>', '关闭
 async function askDiscard() {
   return !dirty || (await modal('放弃当前未保存的修改？', '', '继续'))
 }
-function rememberAsset(path, hash) {
-  if (!path || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path)) return
-  if (hash && !hash.startsWith('path:')) assetHistory.set(path, hash)
-  else if (!assetHistory.has(path)) assetHistory.set(path, null)
-}
 function excludedAssets() {
-  return [...assetHistory.keys(), ...new Set(assetHistory.values())].filter(Boolean)
+  const entries = new Set(used.keys())
+  for (const c of book.chapters)
+    for (const pic of c.pictures) entries.add(pic.path)
+  return [...entries]
 }
 function rebuildUsed() {
   used = new Map()
-  rememberAsset(book.cover)
   book.chapters.forEach((c, i) =>
-    c.pictures.forEach((p) => {
-      used.set(p.hash, { c: i, p })
-      if (/\.(jpe?g|png|gif|webp)$/i.test(p.path)) rememberAsset(p.path, p.hash)
-    }),
+    c.pictures.forEach((p) => used.set(p.hash, { c: i, p })),
   )
 }
 function chapterList() {
@@ -105,6 +98,7 @@ function selectChapter(i, at = 0) {
   const c = chapter()
   if (c.source === undefined) Source.update(c, Source.raw(c))
   $('bodytext').value = Source.raw(c)
+  document.dispatchEvent(new Event('chapterselected'))
   chapterList()
   drawPos()
   preview()
@@ -119,6 +113,7 @@ function selectChapter(i, at = 0) {
   }
 }
 function drawPos() {
+  $('delete-picture').hidden = $('bodytext').hidden || selectedPictureIndex() < 0
   $('pos').textContent =
     '第 ' + (line + 1) + ' 段 · ' + chapter().pictures.length + ' 张插图'
 }
@@ -140,13 +135,32 @@ function render() {
   selectChapter(ci)
   directories()
 }
-$('page').onload = () => {
-  frameReady = true
-  activeChapter = ''
-  preview()
+const previewPanel = $('preview-panel')
+function togglePreview() {
+  const opening = previewPanel.hidden
+  previewPanel.hidden = !opening
+  const button = document.querySelector('[data-a="preview"]')
+  button.textContent = opening ? '收起预览' : '展开预览'
+  button.setAttribute('aria-expanded', String(opening))
+  frameReady = false
+  activeChapter = pictureKey = ''
+  previewAnchors = null
+  if (!opening) {
+    $('page').remove()
+    return
+  }
+  const frame = document.createElement('iframe')
+  frame.id = 'page'
+  frame.title = '实时预览'
+  frame.setAttribute('sandbox', 'allow-same-origin')
+  frame.onload = () => {
+    if (!frame.isConnected) return
+    frameReady = true
+    preview()
+  }
+  frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src moye:; style-src &apos;unsafe-inline&apos;"><style></style></head><body></body></html>'
+  previewPanel.append(frame)
 }
-$('page').srcdoc =
-  '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src moye:; style-src &apos;unsafe-inline&apos;"><style></style></head><body></body></html>'
 function preview() {
   if (!frameReady) return
   const doc = $('page').contentDocument,
@@ -162,6 +176,7 @@ function preview() {
     .querySelectorAll([...omittedPreviewTags].join(','))
     .forEach((n) => n.remove())
   template.content.querySelectorAll('img').forEach((im) => {
+    if (!im.getAttribute('src')?.trim()) return im.remove()
     im.setAttribute('src', imageURL(im.getAttribute('src') || '', 'page'))
     im.removeAttribute('srcset')
     im.loading = 'lazy'
@@ -194,7 +209,7 @@ function preview() {
 function indexPreview(sourceNode, domNode, anchors) {
   let domChild = domNode.firstChild
   for (const child of sourceNode.childNodes || []) {
-    if (omittedPreviewTags.has(child.tagName)) continue
+    if (omittedPreviewTags.has(child.tagName) || (child.tagName === 'img' && !Source.attr(child, 'src')?.trim())) continue
     if (!domChild) break
     const node = domChild
     domChild = domChild.nextSibling
@@ -309,7 +324,7 @@ $('bodytext').oninput = () => {
         Object.assign(pic, meta)
         if (chapter() === current) {
           const src = imageURL(pic.path, 'page')
-          for (const img of $('page').contentDocument?.images || []) {
+          for (const img of $('page')?.contentDocument?.images || []) {
             if (img.getAttribute('src') === src && !img.naturalWidth)
               img.src = src + '&reload=1'
           }
@@ -343,6 +358,8 @@ function directories() {
 }
 async function browse() {
   const t = ++token
+  selectedPaths.clear()
+  dragSelection = null
   paths = []
   $('gallery').scrollTop = 0
   paintGallery()
@@ -413,7 +430,40 @@ function paintGallery() {
     btn.innerHTML = '<img decoding="async" alt="图片不可读"><span></span>'
     btn.firstChild.src = imageURL(p)
     btn.lastChild.textContent = base(p)
-    btn.onclick = () => run(() => photo(p))
+    btn.dataset.path = p
+    btn.draggable = true
+    btn.firstChild.draggable = false
+    btn.setAttribute('aria-pressed', String(selectedPaths.has(p)))
+    btn.onclick = (event) => {
+      if (event.detail === 2) return
+      if (event.ctrlKey || event.metaKey) {
+        if (selectedPaths.has(p)) selectedPaths.delete(p)
+        else selectedPaths.add(p)
+      } else {
+        selectedPaths.clear()
+        selectedPaths.add(p)
+      }
+      refreshSelection()
+      if (event.detail === 0 && !event.ctrlKey && !event.metaKey) run(() => photo(p))
+    }
+    btn.ondblclick = () => run(() => photo(p))
+    btn.ondragstart = (event) => {
+      if (busy || $('bodytext').hidden) return event.preventDefault()
+      if (!selectedPaths.has(p)) {
+        selectedPaths.clear()
+        selectedPaths.add(p)
+        refreshSelection()
+      }
+      const editor = $('bodytext')
+      dragSelection = {
+        chapter: chapter(), source: Source.raw(chapter()), revision: editRevision, token,
+        at: editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd,
+        scrollTop: editor.scrollTop,
+        paths: [...selectedPaths],
+      }
+      event.dataTransfer.setData('application/x-moye-images', '1')
+      event.dataTransfer.effectAllowed = 'copy'
+    }
     el.append(btn)
     pending.push([p, btn])
   }
@@ -430,6 +480,82 @@ function paintGallery() {
       } catch {}
     }
   })()
+}
+const selectedPaths = new Set()
+let dragSelection
+function refreshSelection() {
+  for (const tile of $('tiles').children)
+    tile.setAttribute('aria-pressed', String(selectedPaths.has(tile.dataset.path)))
+}
+const dropEditor = $('bodytext')
+dropEditor.ondragover = (event) => {
+  if (!dragSelection || !event.dataTransfer.types.includes('application/x-moye-images')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+  dropEditor.classList.add('drag-target')
+}
+dropEditor.ondragleave = () => dropEditor.classList.remove('drag-target')
+document.addEventListener('dragend', () => {
+  dragSelection = null
+  dropEditor.classList.remove('drag-target')
+})
+dropEditor.ondrop = (event) => {
+  if (!dragSelection || !event.dataTransfer.types.includes('application/x-moye-images')) return
+  event.preventDefault()
+  dropEditor.classList.remove('drag-target')
+  const drop = dragSelection
+  dragSelection = null
+  run(async () => {
+    await resolveSourcePictures()
+    const excluded = new Set(excludedAssets())
+    const batch = []
+    for (const path of drop.paths) {
+      if (excluded.has(path)) continue
+      const pic = await studioAPI.meta(path)
+      if (excluded.has(pic.hash)) continue
+      excluded.add(pic.hash)
+      batch.push(pic)
+    }
+    if (drop.chapter !== chapter() || drop.source !== Source.raw(chapter()) ||
+        drop.revision !== editRevision || drop.token !== token)
+      return status('章节或素材目录已更改，请重新拖入')
+    if (!batch.length) return status('所选图片均已使用')
+    selectedPaths.clear()
+    insertPicturesAtCaret(drop.at, batch, drop.scrollTop)
+    refreshSelection()
+    const skipped = drop.paths.length - batch.length
+    status('已插入 ' + batch.length + ' 张图片' + (skipped ? '，跳过 ' + skipped + ' 张重复图片' : ''))
+  })
+}
+function insertPicturesAtCaret(offset, pictures, scrollTop) {
+  const editor = $('bodytext')
+  const { at, html, caret } = Source.atCaret(chapter(), offset, pictures)
+  editor.setRangeText(html, at, at, 'end')
+  change()
+  editor.focus({ preventScroll: true })
+  editor.setSelectionRange(caret, caret)
+  editor.scrollTop = scrollTop
+  cursor()
+  scrollPreviewTo(at)
+}
+function selectedPictureIndex() {
+  const editor = $('bodytext')
+  if (chapter().source === undefined) return -1
+  return Source.inspect(chapter()).images.findIndex((node) => {
+    const loc = Source.picRange(node)
+    return editor.selectionStart >= loc.startOffset && editor.selectionEnd <= loc.endOffset
+  })
+}
+function removePicture(c, index) {
+  const editor = $('bodytext')
+  const top = editor.scrollTop
+  const loc = Source.remove(c, index)
+  if (c === chapter()) {
+    editor.setRangeText('', loc.startOffset, loc.endOffset, 'preserve')
+    editor.scrollTop = top
+    cursor()
+  }
+  change()
 }
 async function photo(p) {
   await resolveSourcePictures()
@@ -493,6 +619,13 @@ async function resolveSourcePictures() {
   rebuildUsed()
 }
 const actions = {}
+actions.deletePicture = () => {
+  const index = selectedPictureIndex()
+  if (index < 0) return
+  removePicture(chapter(), index)
+  $('bodytext').focus({ preventScroll: true })
+  status('已删除插图')
+}
 async function run(fn) {
   if (busy) return
   busy = true
@@ -515,9 +648,9 @@ async function switchProject(load, message) {
   if (!next) return
   clearTimeout(paintTimer)
   book = next
-  assetHistory = new Map(Object.entries(book.assetHistory || {}))
+  delete book.assetHistory // Older projects stored paths after their last reference was removed.
   for (const c of book.chapters)
-    for (const pic of c.pictures) rememberAsset(pic.path, pic.hash)
+    if (c.source !== undefined) Source.update(c, c.source)
   const view = book.editorState || {}
   ci = Math.max(0, book.chapters.findIndex((c) => c.id === view.chapterId))
   dirIndex = Math.max(0, book.dirs.findIndex((d) => d.path === view.directory))
@@ -532,8 +665,6 @@ async function switchProject(load, message) {
 }
 actions.newProject = () => switchProject(studioAPI.createProject, '已新建小说工程')
 actions.openProject = () => switchProject(studioAPI.open, '已打开小说工程')
-actions.assetHistory = () => note('本书已用素材路径 · ' + assetHistory.size,
-  [...assetHistory.keys()].join('\n') || '这本小说还没有使用过图片素材')
 async function save(as = false) {
   const editor = $('bodytext')
   const revision = editRevision
@@ -545,9 +676,7 @@ async function save(as = false) {
     direction: editor.selectionDirection,
     scrollTop: editor.scrollTop,
   }
-  for (const c of book.chapters)
-    for (const pic of c.pictures) rememberAsset(pic.path, pic.hash)
-  const snapshot = { ...book, assetHistory: Object.fromEntries(assetHistory), editorState }
+  const snapshot = { ...book, editorState }
   if (await studioAPI.save(snapshot, as)) {
     if (editRevision === revision) mark(false)
     status(dirty ? '工程已保存，另有新修改' : '工程已保存')
@@ -643,7 +772,6 @@ actions.meta = async () => {
     book.author = $('author').value
     book.lang = $('lang').value.trim() || 'zh-CN'
     book.cover = cover
-    rememberAsset(cover)
     $('bookname').textContent = book.title
     mark()
   }
@@ -729,7 +857,9 @@ actions.chaptertools = async () => {
 function styleMode(open) {
   $('csspane').hidden = !open
   $('ctitle').hidden = open
+  $('source-pane').hidden = open
   $('bodytext').hidden = open
+  $('delete-picture').hidden = open || selectedPictureIndex() < 0
   if (open) {
     $('stylesheet').value = book.css
     $('stylesheet').focus()
@@ -741,7 +871,7 @@ $('stylesheet').oninput = () => {
   book.css = $('stylesheet').value
   mark()
   clearTimeout(paintTimer)
-  paintTimer = setTimeout(preview, 80)
+  if (frameReady) paintTimer = setTimeout(preview, 80)
 }
 $('importstyle').onclick = () =>
   run(async () => {
@@ -827,12 +957,20 @@ actions.dirs = async () => {
 }
 actions.auto = async () => {
   if (!book.dirs.some((d) => d.enabled)) throw Error('请先添加并启用素材目录')
+  const editor = $('bodytext')
+  const selectedChapter = chapter()
+  const start = editor.selectionStart, end = editor.selectionEnd
+  const direction = editor.selectionDirection, top = editor.scrollTop
+  const hasSelection = !editor.hidden && start < end
+  const revision = editRevision
   if (
     !(await modal(
       '自动排图',
       label(
         '排图范围',
-        '<select id="scope"><option value="all">全书</option><option value="chapter">当前章</option></select>',
+        '<select id="scope"><option value="all">全书</option><option value="chapter">当前章</option>' +
+          (hasSelection ? '<option value="selection" selected>选中文本</option>' : '<option value="selection" disabled>选中文本（请先在源码区选择）</option>') +
+          '</select>',
       ) +
         label(
           '新增张数',
@@ -859,14 +997,22 @@ actions.auto = async () => {
     ),
     count = +$('qty').value,
     slots = []
-  for (const c of $('scope').value === 'all' ? book.chapters : [chapter()]) {
+  const scope = $('scope').value
+  if (!dirs.length) throw Error('请至少选择一个素材目录')
+  for (const c of scope === 'all' ? book.chapters : [selectedChapter]) {
     const occupied = new Set(c.pictures.map((p) => p.line))
-    Source.inspect(c)
-      .paras.map(Source.text)
-      .forEach((s, i) => {
-        if (s.trim() && !occupied.has(i)) slots.push([c, i])
-      })
+    const { paras } = Source.inspect(c)
+    paras.forEach((para, i) => {
+      if (scope === 'selection') {
+        const after = para.sourceCodeLocation.endOffset
+        const next = paras[i + 1]?.sourceCodeLocation
+        if (!next || after <= start || next.startOffset >= end || after >= end) return
+      }
+      if (!occupied.has(i) && Source.text(para).trim()) slots.push([c, i])
+    })
   }
+  if (!slots.length && scope === 'selection')
+    return note('选区内没有可插图的位置', '请选择跨越两个或更多正文段落的范围。已经插图的段落间隔会跳过。')
   status('正在筛选未使用的图片…')
   const picked = slots.length
     ? await studioAPI.plan(
@@ -905,6 +1051,10 @@ actions.auto = async () => {
     status('已取消排图')
     return
   }
+  if (!plan.length) return status('没有可插入的图片')
+  if (editRevision !== revision || chapter() !== selectedChapter)
+    return status('正文或当前章节已更改，请重新预览排图')
+  const originalLength = Source.raw(selectedChapter).length
   const batches = new Map()
   for (const {
     p,
@@ -915,6 +1065,12 @@ actions.auto = async () => {
   }
   for (const [c, entries] of batches) Source.appendImages(c, entries)
   change()
+  if (scope === 'selection') {
+    editor.focus({ preventScroll: true })
+    editor.setSelectionRange(start, end + Source.raw(selectedChapter).length - originalLength, direction)
+    editor.scrollTop = top
+    cursor()
+  }
   status('已插入 ' + plan.length + ' 张图片')
 }
 actions.export = async () => {
@@ -965,9 +1121,17 @@ actions.export = async () => {
     )
   }
 }
-actions.preview = () => {
-  const el = document.querySelector('.preview')
-  el.hidden = !el.hidden
+actions.preview = togglePreview
+const fontSize = $('editor-size')
+const savedSize = localStorage.getItem('editorFontSize')
+if ([...fontSize.options].some(option => option.value === savedSize)) fontSize.value = savedSize
+function applyEditorSize() {
+  $('source-pane').style.setProperty('--source-font-size', fontSize.value + 'px')
+}
+applyEditorSize()
+fontSize.onchange = () => {
+  applyEditorSize()
+  localStorage.setItem('editorFontSize', fontSize.value)
 }
 actions.library = () => {
   const el = document.querySelector('.library')

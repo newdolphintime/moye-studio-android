@@ -38,7 +38,7 @@ const Source = (() => {
       const loc = node.sourceCodeLocation
       if (node.tagName === 'h1' && !heading) heading = node
       if (node.tagName === 'p' && loc && !isImageParagraph(node)) paras.push(node)
-      if (node.tagName === 'img' && loc) images.push(node)
+      if (node.tagName === 'img' && loc && attr(node, 'src')?.trim()) images.push(node)
       if (node.nodeName === '#text' && loc) textNodes.push(node)
       for (const child of node.childNodes || []) visit(child)
     }
@@ -104,6 +104,7 @@ const Source = (() => {
   function remove(c, i) {
     const loc = picRange(inspect(c).images[i])
     splice(c, loc.startOffset, loc.endOffset, '')
+    return loc
   }
   function replacePath(c, i, path, meta) {
     const loc = inspect(c).images[i].sourceCodeLocation.attrs.src
@@ -118,16 +119,21 @@ const Source = (() => {
       at: paras[row]?.sourceCodeLocation.endOffset ?? src.length,
       html: '\n' + imageParagraph(pic),
     }))
-    let next = src
-    for (const { at, html } of ops.reverse().sort((a, b) => b.at - a.at))
-      next = next.slice(0, at) + html + next.slice(at)
+    const chunks = []
+    let previous = 0
+    for (const { at, html } of ops.sort((a, b) => a.at - b.at)) {
+      chunks.push(src.slice(previous, at), html)
+      previous = at
+    }
+    chunks.push(src.slice(previous))
     update(
       c,
-      next,
+      chunks.join(''),
       entries.map((e) => e.pic),
     )
   }
-  function atCaret(c, at, pic) {
+  function atCaret(c, at, pictures) {
+    const batch = Array.isArray(pictures) ? pictures : [pictures]
     const { root, source } = inspect(c)
     let container = root
     // A caret in HTML syntax should never split a tag, attribute or entity.
@@ -182,9 +188,10 @@ const Source = (() => {
         return '<' + n.tagName + a + '>'
       })
       .join('')
-    const before = close + (at > 0 ? '\n' : '') + imageParagraph(pic)
-    splice(c, at, at, before + '\n' + reopen, [pic])
-    return at + before.length
+    const before = close + (at > 0 ? '\n' : '') + batch.map(imageParagraph).join('\n')
+    const html = before + '\n' + reopen
+    splice(c, at, at, html, batch)
+    return { at, html, caret: at + before.length }
   }
   function atSentence(c, at, pic) {
     atCaret(c, at, pic)
@@ -194,7 +201,7 @@ const Source = (() => {
     function serialize(n) {
       if (n.nodeName === '#text') return model.esc(n.value)
       if (n.nodeName === '#comment') return '<!--' + n.data + '-->'
-      if (!n.tagName) return ''
+      if (!n.tagName || (n.tagName === 'img' && !attr(n, 'src')?.trim())) return ''
       const attrs = n.attrs
         .map((a) => {
           const value =
@@ -241,6 +248,7 @@ const Source = (() => {
     rowAt,
     update,
     splice,
+    picRange,
     remove,
     replacePath,
     appendImages,

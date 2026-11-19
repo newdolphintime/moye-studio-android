@@ -62,12 +62,16 @@
           </label>
           <button data-a="meta">书籍信息</button>
         </div>
-        <input id="ctitle" aria-label="章节标题" /><textarea
+        <input id="ctitle" aria-label="章节标题" />
+        <div id="source-pane">
+          <div id="source-highlight" aria-hidden="true" hidden></div>
+          <textarea
           id="bodytext"
           spellcheck="false"
           placeholder="在这里写下正文，或从 TXT 导入一本小说。"
           aria-label="章节 HTML 源码"
         ></textarea>
+        </div>
         <div id="csspane" hidden>
           <div class="row">
             <button id="importstyle">导入 CSS</button
@@ -82,17 +86,19 @@
         </div>
         <div class="foot">
           <span id="pos"></span>
+          <select id="editor-size" aria-label="编辑字号" title="编辑字号"><option value="10">10 px</option><option value="12">12 px</option><option value="14" selected>14 px</option><option value="16">16 px</option><option value="18">18 px</option><option value="20">20 px</option><option value="24">24 px</option></select>
+          <label class="highlight-option"><input type="checkbox" id="highlight-tags" />标签高亮</label>
           <div class="spacer"></div>
+          <button id="delete-picture" data-a="deletePicture" hidden>删除此图</button>
           <button data-a="exportText">另存 TXT</button
           ><button data-a="bookpics">插图列表</button>
         </div>
       </section>
-      <section class="preview">
+      <section class="preview" id="preview-panel" hidden>
         <div class="bar">
           <h2>排版预览</h2>
           <button data-a="css">编辑 CSS</button>
         </div>
-        <iframe title="实时预览" sandbox="allow-same-origin" id="page"></iframe>
       </section>
       <aside class="library">
         <div class="bar">
@@ -101,23 +107,14 @@
         </div>
         <button data-a="adddir" class="add">＋ 添加文件夹</button
         ><select id="dir" aria-label="素材目录"></select>
+        <small class="gallery-tip">单击选图 · ⌘ / Ctrl 多选 · 双击预览</small>
         <div id="gallery"><div id="tiles"></div></div>
         <div class="stack">
           <button data-a="bookpics">已插入图片列表</button
-          ><button data-a="assetHistory">本书已用素材路径</button
           ><button data-a="auto">自动排图</button>
         </div>
       </aside>
     </main>
-    <button
-      id="sentenceplus"
-      hidden
-      type="button"
-      aria-label="在此句后随机插图"
-      title="从当前目录随机插图"
-    >
-      ＋
-    </button>
     <section id="image-list" aria-label="已插入图片列表" hidden>
       <div class="bar">
         <h2>已插入图片 <small id="image-list-count"></small></h2>
@@ -142,7 +139,7 @@
     <footer>
       <span class="dot"></span><span id="status" role="status">就绪</span>
       <div class="spacer"></div>
-      <button data-a="preview">预览区</button
+      <button data-a="preview" aria-controls="preview-panel" aria-expanded="false">展开预览</button
       ><button data-a="library">素材栏</button>
     </footer>
     <dialog id="modal">
@@ -159,6 +156,7 @@
     <script src="html-parser.js"></script>
     <script src="source.js"></script>
     <script src="studio.js"></script>
+    <script src="highlight.js"></script>
     <script src="find.js"></script>
     <script src="sentence-pictures.js"></script>
   </body>
