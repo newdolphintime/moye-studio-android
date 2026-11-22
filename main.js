@@ -113,7 +113,21 @@ async function writeProject(p, b) {
     await f.rm(tmp, { force: true })
   }
 }
-function activateProject(p, b) {
+const recoveryDir = () => path.join(app.getPath('userData'), 'recovery')
+const recoveryFile = () => path.join(recoveryDir(), process.pid + '.json')
+let draftQueue = Promise.resolve()
+let activeBookId, discardDrafts = false
+function queueDraft(work) {
+  const result = draftQueue.then(work)
+  draftQueue = result.catch(() => {})
+  return result
+}
+function clearDraft() {
+  return queueDraft(() => f.rm(recoveryFile(), { force: true }))
+}
+async function activateProject(p, b) {
+  activeBookId = b.id
+  await clearDraft()
   projectPath = p
   importPath = ''
   allowed.clear()
@@ -125,6 +139,41 @@ function activateProject(p, b) {
   return b
 }
 const methods = {
+  draft(b) {
+    if (discardDrafts || (activeBookId && activeBookId !== b.id)) return
+    const target = projectPath
+    return queueDraft(async () => {
+      await f.mkdir(recoveryDir(), { recursive: true })
+      const file = recoveryFile()
+      await f.writeFile(file + '.tmp', JSON.stringify({ target, book: b }))
+      await f.rename(file + '.tmp', file)
+    })
+  },
+  clearDraft,
+  async recover() {
+    await f.mkdir(recoveryDir(), { recursive: true })
+    for (const name of await f.readdir(recoveryDir())) {
+      if (!/^\d+\.json$/.test(name)) continue
+      const pid = Number(name.split('.')[0])
+      if (pid !== process.pid) {
+        try { process.kill(pid, 0); continue } catch (e) { if (e.code !== 'ESRCH') continue }
+      }
+      const file = path.join(recoveryDir(), name)
+      const draft = JSON.parse(await f.readFile(file, 'utf8'))
+      const choice = await dialog.showMessageBox(win, {
+        message: '发现未保存的工程草稿：' + draft.book.title,
+        detail: draft.target || '尚未保存到工程文件',
+        buttons: ['恢复编辑', '稍后处理', '删除草稿'], defaultId: 0, cancelId: 1,
+      })
+      if (choice.response === 2) await f.unlink(file)
+      if (choice.response !== 0) continue
+      if (file !== recoveryFile()) await f.rename(file, recoveryFile())
+      projectPath = draft.target || ''
+      activeBookId = draft.book.id
+      grantBook(draft.book)
+      return draft.book
+    }
+  },
   async createProject() {
     const p = await chooseProjectPath('未命名作品')
     if (!p) return
@@ -261,15 +310,21 @@ const methods = {
   },
   async estimate(b, compressed) {
     let size = Buffer.byteLength(b.chapters.map((c) => c.text).join('')) * 0.45
-    for (const p of new Set(
-      [
-        b.cover,
-        ...b.chapters.flatMap((c) => c.pictures.map((p) => p.path)),
-      ].filter(Boolean),
-    )) {
-      size += (await f.stat(p)).size * (compressed ? 0.65 : 1)
+    const paths = [...new Set([b.cover, ...b.chapters.flatMap(c => c.pictures.map(p => p.path))].filter(Boolean))]
+    const missing = []
+    const remaining = paths.values()
+    async function inspect() {
+      for (const p of remaining) {
+        try {
+          const stat = await f.stat(p)
+          if (!stat.isFile()) throw Error('Not a file')
+          await f.access(p, fs.constants.R_OK)
+          size += stat.size * (compressed ? 0.65 : 1)
+        } catch { missing.push(p) }
+      }
     }
-    return Math.round(size)
+    await Promise.all(Array.from({ length: Math.min(4, paths.length) }, inspect))
+    return { size: Math.round(size), missing: missing.sort() }
   },
   async export(b, compress) {
     const target = (
@@ -373,19 +428,27 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.loadFile('index.html')
+  let closing = false
   win.on('close', (e) => {
-    if (
-      busy ||
-      (modified &&
-        dialog.showMessageBoxSync(win, {
+    if (closing) return e.preventDefault()
+    if (busy) return e.preventDefault()
+    if (modified) {
+      e.preventDefault()
+      if (dialog.showMessageBoxSync(win, {
           type: 'question',
           message: '项目有未保存的修改，直接关闭？',
           buttons: ['返回编辑', '放弃修改并关闭'],
           defaultId: 0,
           cancelId: 0,
-        }) === 0)
-    )
-      e.preventDefault()
+        }) === 0) return
+      closing = true
+      discardDrafts = true
+      clearDraft().then(() => win.destroy()).catch(err => {
+        closing = false
+        discardDrafts = false
+        dialog.showErrorBox('无法清除恢复草稿', err.message)
+      })
+    }
   })
 })
 app.on('window-all-closed', () => app.quit())

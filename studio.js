@@ -28,8 +28,62 @@ const omittedPreviewTags = new Set(['script', 'iframe', 'object', 'embed', 'base
 const label = (name, input) => '<label>' + name + input + '</label>'
 const field = (id, value = '') =>
   '<input id="' + id + '" value="' + esc(value) + '">'
-function mark(v = true) {
+const undoStack = [], redoStack = []
+let priorChapters, typingGroup, draftTimer
+function chapterSnapshot() {
+  // Source.update replaces picture arrays. Keep the immutable strings and arrays shared.
+  return { chapters: book.chapters.map(c => ({ ...c })), ci }
+}
+function resetHistory() {
+  undoStack.length = redoStack.length = 0
+  priorChapters = chapterSnapshot()
+  typingGroup = null
+}
+function recordChapters(input) {
+  const next = chapterSnapshot()
+  const changed = next.chapters.length !== priorChapters.chapters.length ||
+    next.chapters.some((c, i) => {
+      const old = priorChapters.chapters[i]
+      return old.id !== c.id || old.source !== c.source || old.title !== c.title || old.text !== c.text
+    })
+  if (!changed) return
+  const now = Date.now()
+  if (!input || typingGroup?.field !== input || typingGroup.chapter !== chapter().id || now - typingGroup.time > 750) {
+    undoStack.push(priorChapters)
+    if (undoStack.length > 60) undoStack.shift()
+  }
+  typingGroup = input ? { field: input, chapter: chapter().id, time: now } : null
+  redoStack.length = 0
+  priorChapters = next
+}
+function travelHistory(redo) {
+  const from = redo ? redoStack : undoStack
+  if (!from.length || busy) return
+  const current = chapterSnapshot()
+  const state = from.pop()
+  ;(redo ? undoStack : redoStack).push(current)
+  book.chapters = state.chapters.map(c => ({ ...c }))
+  ci = state.ci
+  line = 0
+  render()
+  priorChapters = chapterSnapshot()
+  typingGroup = null
+  mark()
+  $('bodytext').focus()
+}
+function scheduleDraft() {
+  if (draftTimer) return
+  draftTimer = setTimeout(async () => {
+    draftTimer = null
+    if (!dirty) return
+    try { await studioAPI.draft(projectSnapshot()) }
+    catch (e) { status('恢复草稿保存失败：' + e.message) }
+  }, 1500)
+}
+function mark(v = true, input) {
   if (v) {
+    recordChapters(input)
+    scheduleDraft()
     editRevision++
     document.dispatchEvent(new Event('bookchange'))
   }
@@ -92,6 +146,8 @@ function chapterList() {
 }
 function selectChapter(i, at = 0) {
   ci = i
+  typingGroup = null
+  if (priorChapters?.chapters[i]?.id === chapter().id) priorChapters.ci = i
   line = at
   $('ctitle').value = chapter().title
   const c = chapter()
@@ -280,7 +336,7 @@ $('ctitle').oninput = () => {
   else Source.splice(c, 0, 0, '<h1>' + Book.esc(title) + '</h1>\n')
   $('bodytext').value = c.source
   chapterList()
-  mark()
+  mark(true, 'title')
   preview()
 }
 function cursor() {
@@ -302,7 +358,7 @@ $('bodytext').oninput = () => {
   rebuildUsed()
   paintGallery()
   cursor()
-  mark()
+  mark(true, 'body')
   clearTimeout(paintTimer)
   paintTimer = setTimeout(async () => {
     preview()
@@ -648,7 +704,7 @@ async function run(fn) {
   if (busy) return
   busy = true
   try {
-    if ([actions.auto, actions.export].includes(fn))
+    if (fn === actions.auto)
       await resolveSourcePictures()
     await fn()
   } catch (e) {
@@ -664,6 +720,11 @@ async function switchProject(load, message) {
   if (!(await askDiscard())) return
   const next = await load()
   if (!next) return
+  restoreProject(next, message)
+}
+function restoreProject(next, message) {
+  clearTimeout(draftTimer)
+  draftTimer = null
   clearTimeout(paintTimer)
   book = next
   delete book.assetHistory // Older projects stored paths after their last reference was removed.
@@ -674,6 +735,7 @@ async function switchProject(load, message) {
   dirIndex = Math.max(0, book.dirs.findIndex((d) => d.path === view.directory))
   mark(false)
   render()
+  resetHistory()
   const editor = $('bodytext')
   editor.setSelectionRange(view.start || 0, view.end || 0, view.direction || 'none')
   editor.scrollTop = view.scrollTop || 0
@@ -682,9 +744,8 @@ async function switchProject(load, message) {
 }
 actions.newProject = () => switchProject(studioAPI.createProject, '已新建小说工程')
 actions.openProject = () => switchProject(studioAPI.open, '已打开小说工程')
-async function save(as = false) {
+function projectSnapshot() {
   const editor = $('bodytext')
-  const revision = editRevision
   const editorState = {
     chapterId: chapter().id,
     directory: book.dirs[dirIndex]?.path,
@@ -693,9 +754,15 @@ async function save(as = false) {
     direction: editor.selectionDirection,
     scrollTop: editor.scrollTop,
   }
-  const snapshot = { ...book, editorState }
-  if (await studioAPI.save(snapshot, as)) {
-    if (editRevision === revision) mark(false)
+  return { ...book, editorState }
+}
+async function save(as = false) {
+  const revision = editRevision
+  if (await studioAPI.save(projectSnapshot(), as)) {
+    if (editRevision === revision) {
+      mark(false)
+      await studioAPI.clearDraft()
+    }
     status(dirty ? '工程已保存，另有新修改' : '工程已保存')
   }
 }
@@ -814,15 +881,22 @@ actions.chaptertools = async () => {
       '章节操作',
       label(
         '当前章节 · ' + esc(chapter().title),
-        '<select id="op"><option value="split">从当前段落起拆为新章</option><option value="merge">并入上一章</option><option value="up">上移一章</option><option value="down">下移一章</option></select>',
-      ) + label('拆分后的新章名', field('newtitle', '新章节')),
+        '<select id="op"><option value="new">在本章后新建章节</option><option value="split">从当前段落起拆为新章</option><option value="merge">并入上一章</option><option value="up">上移一章</option><option value="down">下移一章</option><option value="delete">删除本章</option></select>',
+      ) + label('新章名称', field('newtitle', '新章节')),
     ))
   )
     return
   const c = chapter(),
     arr = book.chapters,
     op = $('op').value
-  if (op === 'split') {
+  if (op === 'new') {
+    arr.splice(++ci, 0, Book.chapter($('newtitle').value.trim() || '新章节'))
+  } else if (op === 'delete') {
+    if (!(await modal('删除「' + c.title + '」？', '<p>可用撤销恢复本章及其插图。</p>', '删除本章'))) return
+    arr.splice(ci, 1)
+    if (!arr.length) arr.push(Book.chapter())
+    ci = Math.min(ci, arr.length - 1)
+  } else if (op === 'split') {
     const source = Source.raw(c),
       node = Source.inspect(c).paras[line],
       at = node?.sourceCodeLocation.startOffset ?? source.length
@@ -1091,40 +1165,47 @@ actions.auto = async () => {
   status('已插入 ' + plan.length + ' 张图片')
 }
 actions.export = async () => {
-  const seen = new Set()
-  for (const c of book.chapters)
-    for (const p of c.pictures) {
-      if (seen.has(p.hash))
-        throw Error(
-          '正文中存在重复插图，请在已插入图片列表删除重复项：' + p.path,
-        )
-      seen.add(p.hash)
-    }
   const promise = modal(
     '导出 EPUB',
     label(
       '图片质量',
       '<select id="quality"><option value="original">保留原图</option><option value="compact">压缩图片 · 长边 1600 像素</option></select>',
     ) +
-      '<p id="estimate"></p><p>' +
+      '<pre id="estimate"></pre><p>' +
       book.chapters.length +
       ' 章 · ' +
       used.size +
       ' 张正文插图 · EPUBCheck 校验</p>',
     '选择保存位置',
   )
+  const output = $('estimate'), quality = $('quality')
+  let request = 0
   const estimate = async () => {
+    const ticket = ++request
+    $('ok').disabled = true
     try {
-      const n = await studioAPI.estimate(book, $('quality').value === 'compact')
-      $('estimate').textContent =
-        '预计体积约 ' + (n / 1048576).toFixed(1) + ' MB'
-    } catch {
-      $('estimate').textContent = '部分源文件不可读，请检查图片路径'
+      const { size, missing } = await studioAPI.estimate(book, quality.value === 'compact')
+      if (ticket !== request) return
+      output.textContent = missing.length ? '缺失或不可读的图片（' + missing.length + '）：\n' + missing.join('\n') :
+        '预计体积约 ' + (size / 1048576).toFixed(1) + ' MB'
+      $('ok').disabled = !!missing.length
+    } catch (e) {
+      if (ticket === request) output.textContent = '读取失败：' + e.message
     }
   }
-  await estimate()
-  $('quality').onchange = estimate
-  if (!(await promise)) return
+  quality.onchange = estimate
+  estimate()
+  const confirmed = await promise
+  request++
+  $('ok').disabled = false
+  if (!confirmed) return
+  await resolveSourcePictures()
+  const seen = new Set()
+  for (const c of book.chapters)
+    for (const p of c.pictures) {
+      if (seen.has(p.hash)) throw Error('正文中存在重复插图：' + p.path)
+      seen.add(p.hash)
+    }
   const result = await studioAPI.export(book, $('quality').value === 'compact')
   if (result) {
     status('已导出 · EPUBCheck 校验通过')
@@ -1166,3 +1247,24 @@ window.addEventListener('keydown', (e) => {
   }
 })
 render()
+resetHistory()
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || $('modal').open) return
+  if (e.target.matches?.('input, textarea, [contenteditable=true]') && !['ctitle', 'bodytext'].includes(e.target.id)) return
+  const key = e.key.toLowerCase()
+  if (!['z', 'y'].includes(key)) return
+  e.preventDefault()
+  travelHistory(key === 'y' || e.shiftKey)
+})
+document.addEventListener('beforeinput', e => {
+  if (!['bodytext', 'ctitle'].includes(e.target.id) || !['historyRedo', 'historyUndo'].includes(e.inputType)) return
+  e.preventDefault()
+  travelHistory(e.inputType === 'historyRedo')
+})
+run(async () => {
+  const draft = await studioAPI.recover()
+  if (draft) {
+    restoreProject(draft, '已恢复上次编辑的草稿，请保存工程')
+    mark()
+  }
+})

@@ -90,6 +90,7 @@ jobs:
             sleep 1
           done
           test "${ready:-no}" = yes
+          node .github/tests/editor.mjs "$port"
           ditto -c -k --keepParent "$app" "Moye-$PLATFORM-$ARCH.zip"
       - name: Bundle Java and verify Windows app
         if: runner.os == 'Windows'

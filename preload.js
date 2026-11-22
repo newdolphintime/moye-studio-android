@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 const api = {}
 for (const k of [
   'createProject',
+  'draft',
+  'clearDraft',
+  'recover',
   'dirty',
   'open',
   'save',

@@ -5,10 +5,25 @@ self.onmessage = ({ data }) => {
   const rows = []
   try {
     const expression = regex ? new RegExp(query, 'gmu') : null
+    const changes = []
     for (const c of chapters) {
       for (const field of ['title', 'text']) {
+        if (data.replaceAll && field === 'title' && c.hasHeading) continue
         const value = c[field]
+        let cursor = 0, updated = '', rangeIndex = 0, matches = 0
         function record(start, end) {
+          if (data.replaceAll) {
+            if (field === 'text') {
+              while (rangeIndex < c.ranges.length && c.ranges[rangeIndex][1] < start) rangeIndex++
+              const range = c.ranges[rangeIndex]
+              if (!range || start < range[0] || end > range[1]) return
+            }
+            updated += value.slice(cursor, start) + (field === 'text' ? data.escaped : data.replacement)
+            cursor = end
+            matches++
+            count++
+            return
+          }
           if (count >= page * size && rows.length < size) {
             rows.push({
               id: c.id,
@@ -34,9 +49,10 @@ self.onmessage = ({ data }) => {
             from = at + query.length
           }
         }
+        if (matches) changes.push({ id: c.id, field, value: updated + value.slice(cursor) })
       }
     }
-    self.postMessage({ count, rows })
+    self.postMessage({ count, rows, changes })
   } catch (err) {
     self.postMessage({ error: '正则表达式有误：' + err.message })
   }
