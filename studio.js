@@ -16,8 +16,7 @@ let book = Book.create(),
 let activeChapter = '',
   previewAnchors,
   pictureKey = '',
-  used = new Map(),
-  tileVersion = 0
+  used = new Map()
 const chapter = () => book.chapters[ci],
   status = (s) => {
     $('status').textContent = s
@@ -298,10 +297,6 @@ $('bodytext').addEventListener('click', (event) => {
 })
 $('bodytext').oninput = () => {
   Source.update(chapter(), $('bodytext').value)
-  for (const pic of chapter().pictures) {
-    if (pic.hash.startsWith('path:') && known.has(pic.path))
-      Object.assign(pic, known.get(pic.path))
-  }
   $('ctitle').value = chapter().title
   chapterList()
   rebuildUsed()
@@ -319,7 +314,6 @@ $('bodytext').oninput = () => {
     for (const pic of unresolved) {
       try {
         const meta = await studioAPI.sourceImage(pic.path)
-        known.set(pic.path, meta)
         if (!current.pictures.includes(pic)) continue
         Object.assign(pic, meta)
         if (chapter() === current) {
@@ -358,6 +352,7 @@ function directories() {
 }
 async function browse() {
   const t = ++token
+  galleryGeneration++
   selectedPaths.clear()
   dragSelection = null
   paths = []
@@ -396,91 +391,115 @@ studioAPI.onbatch((b) => {
 })
 studioAPI.onprogress(status)
 $('gallery').onscroll = scheduleTiles
-let tileState = '',
-  known = new Map()
-function paintGallery() {
-  const el = $('tiles'),
-    g = $('gallery'),
-    first = Math.max(0, Math.floor(g.scrollTop / 110) - 1) * 2,
-    end = Math.min(
-      paths.length,
-      first + 2 * (Math.ceil(g.clientHeight / 110) + 3),
-    )
-  el.style.height = Math.ceil(paths.length / 2) * 110 + 'px'
-  const state = [
-    token,
-    first,
-    end,
-    used.size,
-    chapter().id,
-    [...used.keys()].join(''),
-  ].join('|')
-  if (state === tileState) return
-  tileState = state
-  const v = ++tileVersion
-  el.replaceChildren()
-  const pending = []
-  for (let i = first; i < end; i++) {
-    const p = paths[i],
-      btn = document.createElement('button')
-    btn.className = 'tile'
-    btn.style.top = Math.floor(i / 2) * 110 + 'px'
-    btn.style.left = i % 2 ? 'calc(50% + 2px)' : '5px'
-    btn.title = p
-    btn.innerHTML = '<img decoding="async" alt="图片不可读"><span></span>'
-    btn.firstChild.src = imageURL(p)
-    btn.lastChild.textContent = base(p)
-    btn.dataset.path = p
-    btn.draggable = true
-    btn.firstChild.draggable = false
-    btn.setAttribute('aria-pressed', String(selectedPaths.has(p)))
-    btn.onclick = (event) => {
-      if (event.detail === 2) return
-      if (event.ctrlKey || event.metaKey) {
-        if (selectedPaths.has(p)) selectedPaths.delete(p)
-        else selectedPaths.add(p)
-      } else {
-        selectedPaths.clear()
-        selectedPaths.add(p)
-      }
-      refreshSelection()
-      if (event.detail === 0 && !event.ctrlKey && !event.metaKey) run(() => photo(p))
-    }
-    btn.ondblclick = () => run(() => photo(p))
-    btn.ondragstart = (event) => {
-      if (busy || $('bodytext').hidden) return event.preventDefault()
-      if (!selectedPaths.has(p)) {
-        selectedPaths.clear()
-        selectedPaths.add(p)
-        refreshSelection()
-      }
-      const editor = $('bodytext')
-      dragSelection = {
-        chapter: chapter(), source: Source.raw(chapter()), revision: editRevision, token,
-        at: editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd,
-        scrollTop: editor.scrollTop,
-        paths: [...selectedPaths],
-      }
-      event.dataTransfer.setData('application/x-moye-images', '1')
-      event.dataTransfer.effectAllowed = 'copy'
-    }
-    el.append(btn)
-    pending.push([p, btn])
-  }
-  ;(async () => {
-    for (const [p, btn] of pending) {
-      if (v !== tileVersion || !used.size) return
-      try {
-        const m = known.get(p) || (await studioAPI.meta(p))
-        known.set(p, m)
-        if (used.has(m.hash)) {
-          btn.classList.add('used')
-          btn.lastChild.textContent = '已插入 · ' + base(p)
-        }
-      } catch {}
-    }
-  })()
+const visibleTiles = new Map()
+const pendingTileChecks = new Set()
+const activeTileChecks = new Map()
+const maxTileChecks = 4
+let galleryGeneration = 0
+
+function updateTileLabel(btn) {
+  const inserted = used.has(btn.dataset.hash)
+  btn.classList.toggle('used', inserted)
+  const label = (inserted ? '已插入 · ' : '') + base(btn.dataset.path)
+  if (btn.lastChild.textContent !== label) btn.lastChild.textContent = label
 }
+function checkVisibleTiles() {
+  for (const path of pendingTileChecks) {
+    if (activeTileChecks.size >= maxTileChecks) break
+    if (activeTileChecks.has(path)) continue
+    pendingTileChecks.delete(path)
+    const generation = galleryGeneration
+    activeTileChecks.set(path, generation)
+    studioAPI.meta(path).then((meta) => {
+      const btn = visibleTiles.get(path)
+      if (!btn || generation !== galleryGeneration) return
+      btn.dataset.hash = meta.hash
+      updateTileLabel(btn)
+    }).catch(() => {
+      // Unreadable images can be retried when they re-enter the viewport.
+    }).finally(() => {
+      activeTileChecks.delete(path)
+      checkVisibleTiles()
+    })
+  }
+}
+function createTile(p) {
+  const btn = document.createElement('button')
+  btn.className = 'tile'
+  btn.title = p
+  btn.innerHTML = '<img decoding="async" alt="图片不可读"><span></span>'
+  btn.firstChild.src = imageURL(p)
+  btn.lastChild.textContent = base(p)
+  btn.dataset.path = p
+  btn.draggable = true
+  btn.firstChild.draggable = false
+  btn.setAttribute('aria-pressed', String(selectedPaths.has(p)))
+  btn.onclick = (event) => {
+    if (event.detail === 2) return
+    if (event.ctrlKey || event.metaKey) {
+      if (selectedPaths.has(p)) selectedPaths.delete(p)
+      else selectedPaths.add(p)
+    } else {
+      selectedPaths.clear()
+      selectedPaths.add(p)
+    }
+    refreshSelection()
+    if (event.detail === 0 && !event.ctrlKey && !event.metaKey) run(() => photo(p))
+  }
+  btn.ondblclick = () => run(() => photo(p))
+  btn.ondragstart = (event) => {
+    if (busy || $('bodytext').hidden) return event.preventDefault()
+    if (!selectedPaths.has(p)) {
+      selectedPaths.clear()
+      selectedPaths.add(p)
+      refreshSelection()
+    }
+    const editor = $('bodytext')
+    dragSelection = {
+      chapter: chapter(), source: Source.raw(chapter()), revision: editRevision, token,
+      at: editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd,
+      scrollTop: editor.scrollTop,
+      paths: [...selectedPaths],
+    }
+    event.dataTransfer.setData('application/x-moye-images', '1')
+    event.dataTransfer.effectAllowed = 'copy'
+  }
+  return btn
+}
+function paintGallery() {
+  const el = $('tiles'), g = $('gallery')
+  const first = Math.max(0, Math.floor(g.scrollTop / 110) - 1) * 2
+  const count = 2 * (Math.ceil(g.clientHeight / 110) + 3)
+  const visible = paths.slice(first, first + count)
+  const wanted = new Set(visible)
+  el.style.height = Math.ceil(paths.length / 2) * 110 + 'px'
+  for (const [path, btn] of visibleTiles) {
+    if (wanted.has(path)) continue
+    btn.remove()
+    visibleTiles.delete(path)
+  }
+  pendingTileChecks.clear()
+  visible.forEach((path, offset) => {
+    const index = first + offset
+    let btn = visibleTiles.get(path)
+    if (!btn) {
+      btn = createTile(path)
+      visibleTiles.set(path, btn)
+      el.insertBefore(btn, el.children[offset] || null)
+    }
+    btn.style.top = Math.floor(index / 2) * 110 + 'px'
+    btn.style.left = index % 2 ? 'calc(50% + 2px)' : '5px'
+    updateTileLabel(btn)
+    if (used.size && !btn.dataset.hash && activeTileChecks.get(path) !== galleryGeneration)
+      pendingTileChecks.add(path)
+  })
+  checkVisibleTiles()
+}
+window.addEventListener('focus', () => {
+  galleryGeneration++
+  for (const btn of visibleTiles.values()) delete btn.dataset.hash
+  scheduleTiles()
+})
 const selectedPaths = new Set()
 let dragSelection
 function refreshSelection() {
@@ -612,7 +631,6 @@ async function resolveSourcePictures() {
       if (!m) {
         m = await studioAPI.sourceImage(pic.path)
         pending.set(pic.path, m)
-        known.set(pic.path, m)
       }
       Object.assign(pic, m)
     }
@@ -654,7 +672,6 @@ async function switchProject(load, message) {
   const view = book.editorState || {}
   ci = Math.max(0, book.chapters.findIndex((c) => c.id === view.chapterId))
   dirIndex = Math.max(0, book.dirs.findIndex((d) => d.path === view.directory))
-  known.clear()
   mark(false)
   render()
   const editor = $('bodytext')

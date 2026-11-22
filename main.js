@@ -35,6 +35,8 @@ let win,
 const allowed = new Set(),
   fingerprints = new Map(),
   thumbs = new Map()
+const maxFingerprints = 4096
+let pendingFingerprints = new Map()
 const imageFilter = {
   name: '图片',
   extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
@@ -54,14 +56,34 @@ function grantBook(b) {
 async function meta(p) {
   if (!allowed.has(p)) throw Error('请先选择图片目录')
   const s = await f.stat(p),
-    key = p + '|' + s.size + '|' + s.mtimeMs
-  if (fingerprints.has(key)) return fingerprints.get(key)
+    key = JSON.stringify([p, s.size, s.mtimeMs, s.ctimeMs])
+  const cached = fingerprints.get(key)
+  if (cached) {
+    fingerprints.delete(key)
+    fingerprints.set(key, cached)
+    return cached
+  }
+  const pending = pendingFingerprints
+  if (pending.has(key)) return pending.get(key)
+  const task = readFingerprint(p)
+  pending.set(key, task)
+  try {
+    const result = await task
+    if (pending === pendingFingerprints) {
+      fingerprints.set(key, result)
+      if (fingerprints.size > maxFingerprints)
+        fingerprints.delete(fingerprints.keys().next().value)
+    }
+    return result
+  } finally {
+    pending.delete(key)
+  }
+}
+async function readFingerprint(p) {
   const hash = crypto.createHash('sha256')
   for await (const chunk of fs.createReadStream(p)) hash.update(chunk)
   const { width, height } = await imageSizeFromFile(p)
-  const result = { path: p, hash: hash.digest('hex'), width, height }
-  fingerprints.set(key, result)
-  return result
+  return { path: p, hash: hash.digest('hex'), width, height }
 }
 async function scan(dir, visit) {
   const handle = await f.opendir(dir)
@@ -96,6 +118,7 @@ function activateProject(p, b) {
   importPath = ''
   allowed.clear()
   fingerprints.clear()
+  pendingFingerprints = new Map()
   thumbs.clear()
   scanId++
   grantBook(b)
