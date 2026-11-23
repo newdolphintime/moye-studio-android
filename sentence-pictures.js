@@ -63,8 +63,29 @@
     $('image-list-empty').hidden = rows.length > 0
     for (const { c, pic, i } of rows) {
       const tr = body.insertRow()
+      tr.title = '点击定位到「' + c.title + '」中的此插图'
+      tr.onclick = () => {
+        const idx = book.chapters.indexOf(c)
+        if (idx < 0) return
+        selectChapter(idx, pic.line)
+        focusPictureCode(pic.path)
+      }
+      const firstCell = tr.insertCell()
+      const wrap = document.createElement('div')
+      wrap.className = 'pic-cell'
+      const thumb = document.createElement('img')
+      thumb.className = 'pic-thumb'
+      thumb.loading = 'lazy'
+      thumb.decoding = 'async'
+      thumb.alt = ''
+      thumb.src = imageURL(pic.path)
+      const nameSpan = document.createElement('span')
+      nameSpan.className = 'pic-name'
+      nameSpan.textContent = base(pic.path)
+      nameSpan.title = base(pic.path)
+      wrap.append(thumb, nameSpan)
+      firstCell.append(wrap)
       for (const value of [
-        base(pic.path),
         pic.path,
         c.title,
         String(pic.line + 1),
@@ -74,8 +95,11 @@
         cell.title = value
       }
       const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'btn-danger'
       button.textContent = '删除'
-      button.onclick = () =>
+      button.onclick = (event) => {
+        event.stopPropagation()
         run(async () => {
           if (!book.chapters.includes(c) || c.pictures[i]?.path !== pic.path) {
             drawList(true)
@@ -85,6 +109,7 @@
           drawList(true)
           status('已移除 · ' + base(pic.path))
         })
+      }
       tr.insertCell().append(button)
     }
   }

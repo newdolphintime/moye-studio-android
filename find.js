@@ -22,6 +22,8 @@
       $('count').hidden =
       document.querySelector('.chapters .stack').hidden =
         show
+    if ($('chap-filter-wrap')) $('chap-filter-wrap').hidden = show
+    if ($('term-tools')) $('term-tools').hidden = show
     $('sideheading').textContent = show ? '全书搜索' : '章节目录'
     $('searchtoggle').setAttribute('aria-expanded', String(show))
     if (show) {
@@ -118,7 +120,11 @@
           mark.textContent = r.match || '⌃'
           sample.append(r.left, mark, r.right)
           button.append(title, sample)
-          button.onclick = () => jump(r)
+          button.onclick = () => {
+            hits.querySelector('.active-hit')?.classList.remove('active-hit')
+            button.classList.add('active-hit')
+            jump(r)
+          }
           hits.append(button)
         }
         hits.scrollTop = 0

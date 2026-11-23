@@ -34,10 +34,16 @@ function chapterSnapshot() {
   // Source.update replaces picture arrays. Keep the immutable strings and arrays shared.
   return { chapters: book.chapters.map(c => ({ ...c })), ci }
 }
+function updateHistoryButtons() {
+  const u = $('btn-undo'), r = $('btn-redo')
+  if (u) u.disabled = !undoStack.length
+  if (r) r.disabled = !redoStack.length
+}
 function resetHistory() {
   undoStack.length = redoStack.length = 0
   priorChapters = chapterSnapshot()
   typingGroup = null
+  updateHistoryButtons()
 }
 function recordChapters(input) {
   const next = chapterSnapshot()
@@ -55,6 +61,7 @@ function recordChapters(input) {
   typingGroup = input ? { field: input, chapter: chapter().id, time: now } : null
   redoStack.length = 0
   priorChapters = next
+  updateHistoryButtons()
 }
 function travelHistory(redo) {
   const from = redo ? redoStack : undoStack
@@ -69,6 +76,7 @@ function travelHistory(redo) {
   priorChapters = chapterSnapshot()
   typingGroup = null
   mark()
+  updateHistoryButtons()
   $('bodytext').focus()
 }
 function scheduleDraft() {
@@ -91,11 +99,11 @@ function mark(v = true, input) {
   studioAPI.dirty(v)
   $('dirty').textContent = v ? '已修改' : ''
 }
-function modal(title, html, ok = '确定') {
+function modal(title, html, ok = '确定', showCancel = true) {
   $('mt').textContent = title
   $('mc').innerHTML = html
   $('ok').textContent = ok
-  $('cancel').hidden = false
+  $('cancel').hidden = !showCancel
   $('modal').showModal()
   return new Promise((resolve) => {
     const done = (v) => {
@@ -107,13 +115,14 @@ function modal(title, html, ok = '确定') {
       done(true)
     }
     $('cancel').onclick = () => done(false)
+    if ($('modal-close')) $('modal-close').onclick = () => done(false)
     $('modal').oncancel = (e) => {
       e.preventDefault()
       done(false)
     }
   })
 }
-const note = (title, msg) => modal(title, '<pre>' + esc(msg) + '</pre>', '关闭')
+const note = (title, msg) => modal(title, '<pre>' + esc(msg) + '</pre>', '关闭', false)
 async function askDiscard() {
   return !dirty || (await modal('放弃当前未保存的修改？', '', '继续'))
 }
@@ -128,14 +137,62 @@ function rebuildUsed() {
   book.chapters.forEach((c, i) =>
     c.pictures.forEach((p) => used.set(p.hash, { c: i, p })),
   )
+  syncChapterMeta()
+}
+function applyChapterFilter() {
+  const kw = ($('chapfilter')?.value || '').trim().toLowerCase()
+  const children = $('chaplist').children
+  for (let i = 0; i < children.length; i++) {
+    const title = (book.chapters[i]?.title || '未命名章节').toLowerCase()
+    children[i].hidden = !!kw && !title.includes(kw)
+  }
+}
+function syncChapterMeta() {
+  const list = $('chaplist')
+  if (!list || list.children.length !== book.chapters.length) return
+  book.chapters.forEach((c, i) => {
+    const btn = list.children[i]
+    const title = c.title || '未命名章节'
+    const nameEl = btn.querySelector('.chap-name')
+    if (nameEl && nameEl.textContent !== title) nameEl.textContent = title
+    btn.classList.toggle('current', i === ci)
+    const count = c.pictures.length
+    let badge = btn.querySelector('.chap-pic-badge')
+    if (count > 0) {
+      if (!badge) {
+        badge = document.createElement('span')
+        badge.className = 'chap-pic-badge'
+        btn.insertBefore(badge, btn.querySelector('.peach-flower'))
+      }
+      const text = count + '图'
+      if (badge.textContent !== text) badge.textContent = text
+    } else if (badge) {
+      badge.remove()
+    }
+  })
+  $('count').textContent = book.chapters.length
+  applyChapterFilter()
 }
 function chapterList() {
   const list = $('chaplist')
   list.replaceChildren()
+  const pad = String(book.chapters.length).length
   book.chapters.forEach((c, i) => {
     const btn = document.createElement('button')
-    btn.textContent = c.title || '未命名章节'
-    btn.title = c.title
+    const idx = document.createElement('span')
+    idx.className = 'chap-idx'
+    idx.textContent = String(i + 1).padStart(Math.max(2, pad), '0')
+    const name = document.createElement('span')
+    name.className = 'chap-name'
+    name.textContent = c.title || '未命名章节'
+    btn.append(idx, name)
+    if (c.pictures.length) {
+      const picBadge = document.createElement('span')
+      picBadge.className = 'chap-pic-badge'
+      picBadge.textContent = c.pictures.length + '图'
+      btn.append(picBadge)
+    }
+    btn.title = c.title || '未命名章节'
     btn.className = i === ci ? 'current' : ''
     btn.onclick = () => {
       selectChapter(i)
@@ -143,6 +200,7 @@ function chapterList() {
     list.append(btn)
   })
   $('count').textContent = book.chapters.length
+  applyChapterFilter()
 }
 function selectChapter(i, at = 0) {
   ci = i
@@ -169,8 +227,10 @@ function selectChapter(i, at = 0) {
 }
 function drawPos() {
   $('delete-picture').hidden = $('bodytext').hidden || selectedPictureIndex() < 0
+  const c = chapter()
+  const chars = (c.text || '').replace(/\s+/g, '').length
   $('pos').textContent =
-    '第 ' + (line + 1) + ' 段 · ' + chapter().pictures.length + ' 张插图'
+    '第 ' + (line + 1) + ' 段 · ' + chars.toLocaleString() + ' 字 · ' + c.pictures.length + ' 张插图'
 }
 function change() {
   if ($('bodytext').value !== Source.raw(chapter()))
@@ -178,6 +238,7 @@ function change() {
   $('ctitle').value = chapter().title
   mark()
   rebuildUsed()
+  syncChapterMeta()
   drawPos()
   preview()
   paintGallery()
@@ -190,18 +251,100 @@ function render() {
   selectChapter(ci)
   directories()
 }
+function measureEditorLayout(editor) {
+  const st = getComputedStyle(editor)
+  const mirror = document.createElement('div')
+  Object.assign(mirror.style, {
+    position: 'fixed',
+    top: '0',
+    left: '-100000px',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    width: editor.clientWidth + 'px',
+    padding: st.padding,
+    font: st.font,
+    lineHeight: st.lineHeight,
+    letterSpacing: st.letterSpacing,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+    tabSize: st.tabSize,
+    boxSizing: 'border-box',
+  })
+  const textNode = document.createTextNode(editor.value + '\n')
+  mirror.append(textNode)
+  document.body.append(mirror)
+  const origin = mirror.getBoundingClientRect().top
+  const padTop = parseFloat(st.paddingTop) || 0
+  const yOf = (offset) => {
+    const len = editor.value.length
+    const pos = Math.max(0, Math.min(len, offset))
+    const range = document.createRange()
+    range.setStart(textNode, pos)
+    range.setEnd(textNode, Math.min(len + 1, pos + 1))
+    const rect = range.getClientRects()[0]
+    return rect ? rect.top - origin : padTop
+  }
+  return { yOf, padTop, dispose: () => mirror.remove() }
+}
+function captureEditorAnchor() {
+  const editor = $('bodytext')
+  if (!editor || editor.hidden || !editor.value.length) return null
+  const scrollTop = editor.scrollTop
+  const caret = editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd
+  if (scrollTop <= 1) return { offset: 0, viewportY: 0, caret }
+  const { yOf, padTop, dispose } = measureEditorLayout(editor)
+  try {
+    const caretY = yOf(caret)
+    const caretViewportY = caretY - scrollTop
+    if (caretViewportY >= 0 && caretViewportY <= editor.clientHeight - 16) {
+      return { offset: caret, viewportY: caretViewportY, caret }
+    }
+    const targetY = scrollTop + padTop
+    let lo = 0, hi = editor.value.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (yOf(mid) < targetY) lo = mid + 1
+      else hi = mid
+    }
+    const offset = Math.min(editor.value.length, lo)
+    return { offset, viewportY: yOf(offset) - scrollTop, caret }
+  } finally {
+    dispose()
+  }
+}
+function restoreEditorAnchor(anchor) {
+  const editor = $('bodytext')
+  if (!anchor || !editor || editor.hidden) return
+  if (anchor.offset === 0 && anchor.viewportY === 0) {
+    editor.scrollTop = 0
+  } else {
+    const { yOf, dispose } = measureEditorLayout(editor)
+    try {
+      const nextY = yOf(anchor.offset)
+      editor.scrollTop = Math.max(0, Math.round(nextY - anchor.viewportY))
+    } finally {
+      dispose()
+    }
+  }
+  editor.dispatchEvent(new Event('scroll'))
+  document.dispatchEvent(new Event('editorresize'))
+}
 const previewPanel = $('preview-panel')
 function togglePreview() {
+  const anchor = captureEditorAnchor()
   const opening = previewPanel.hidden
   previewPanel.hidden = !opening
+  if ($('preview-splitter')) $('preview-splitter').hidden = !opening
   const button = document.querySelector('[data-a="preview"]')
   button.textContent = opening ? '收起预览' : '展开预览'
   button.setAttribute('aria-expanded', String(opening))
+  button.classList.toggle('active', opening)
   frameReady = false
   activeChapter = pictureKey = ''
   previewAnchors = null
+  restoreEditorAnchor(anchor)
   if (!opening) {
-    $('page').remove()
+    $('page')?.remove()
     return
   }
   const frame = document.createElement('iframe')
@@ -212,9 +355,10 @@ function togglePreview() {
     if (!frame.isConnected) return
     frameReady = true
     preview()
+    if (anchor && anchor.offset > 0) scrollPreviewTo(anchor.offset)
   }
   frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src moye:; style-src &apos;unsafe-inline&apos;"><style></style></head><body></body></html>'
-  previewPanel.append(frame)
+  ;($('preview-stage') || previewPanel).append(frame)
 }
 function preview() {
   if (!frameReady) return
@@ -335,7 +479,7 @@ $('ctitle').oninput = () => {
     )
   else Source.splice(c, 0, 0, '<h1>' + Book.esc(title) + '</h1>\n')
   $('bodytext').value = c.source
-  chapterList()
+  syncChapterMeta()
   mark(true, 'title')
   preview()
 }
@@ -354,7 +498,7 @@ $('bodytext').addEventListener('click', (event) => {
 $('bodytext').oninput = () => {
   Source.update(chapter(), $('bodytext').value)
   $('ctitle').value = chapter().title
-  chapterList()
+  syncChapterMeta()
   rebuildUsed()
   paintGallery()
   cursor()
@@ -388,6 +532,15 @@ $('bodytext').oninput = () => {
     paintGallery()
   }, 100)
 }
+function updateGalleryChrome() {
+  const empty = $('gallery-empty')
+  if (empty) empty.hidden = book.dirs.length > 0
+  const badge = $('gallery-count')
+  if (badge) {
+    badge.hidden = !paths.length
+    badge.textContent = paths.length
+  }
+}
 function directories() {
   const sel = $('dir')
   sel.replaceChildren()
@@ -404,6 +557,7 @@ function directories() {
   dirIndex = Math.max(0, Math.min(dirIndex, book.dirs.length - 1))
   sel.value = dirIndex
   sel.hidden = !book.dirs.length
+  updateGalleryChrome()
   browse()
 }
 async function browse() {
@@ -413,6 +567,8 @@ async function browse() {
   dragSelection = null
   paths = []
   $('gallery').scrollTop = 0
+  refreshSelection()
+  updateGalleryChrome()
   paintGallery()
   if (!book.dirs[dirIndex]) {
     studioAPI.stop()
@@ -420,7 +576,10 @@ async function browse() {
   }
   try {
     await studioAPI.browse(book.dirs[dirIndex].path, t)
-    if (token === t) status('当前目录 · ' + paths.length + ' 张图片')
+    if (token === t) {
+      updateGalleryChrome()
+      status('当前目录 · ' + paths.length + ' 张图片')
+    }
   } catch (e) {
     if (token === t) status('目录不可读，可在「管理」中重新定位 · ' + e.message)
   }
@@ -442,6 +601,7 @@ function scheduleTiles() {
 studioAPI.onbatch((b) => {
   if (b.token === token) {
     paths.push(...b.paths)
+    updateGalleryChrome()
     scheduleTiles()
   }
 })
@@ -456,7 +616,7 @@ let galleryGeneration = 0
 function updateTileLabel(btn) {
   const inserted = used.has(btn.dataset.hash)
   btn.classList.toggle('used', inserted)
-  const label = (inserted ? '已插入 · ' : '') + base(btn.dataset.path)
+  const label = base(btn.dataset.path)
   if (btn.lastChild.textContent !== label) btn.lastChild.textContent = label
 }
 function checkVisibleTiles() {
@@ -522,13 +682,14 @@ function createTile(p) {
   }
   return btn
 }
+const TILE_ROW_H = 126
 function paintGallery() {
   const el = $('tiles'), g = $('gallery')
-  const first = Math.max(0, Math.floor(g.scrollTop / 110) - 1) * 2
-  const count = 2 * (Math.ceil(g.clientHeight / 110) + 3)
+  const first = Math.max(0, Math.floor(g.scrollTop / TILE_ROW_H) - 1) * 2
+  const count = 2 * (Math.ceil(g.clientHeight / TILE_ROW_H) + 3)
   const visible = paths.slice(first, first + count)
   const wanted = new Set(visible)
-  el.style.height = Math.ceil(paths.length / 2) * 110 + 'px'
+  el.style.height = Math.ceil(paths.length / 2) * TILE_ROW_H + 'px'
   for (const [path, btn] of visibleTiles) {
     if (wanted.has(path)) continue
     btn.remove()
@@ -543,8 +704,8 @@ function paintGallery() {
       visibleTiles.set(path, btn)
       el.insertBefore(btn, el.children[offset] || null)
     }
-    btn.style.top = Math.floor(index / 2) * 110 + 'px'
-    btn.style.left = index % 2 ? 'calc(50% + 2px)' : '5px'
+    btn.style.top = Math.floor(index / 2) * TILE_ROW_H + 2 + 'px'
+    btn.style.left = index % 2 ? 'calc(50% + 3px)' : '6px'
     updateTileLabel(btn)
     if (used.size && !btn.dataset.hash && activeTileChecks.get(path) !== galleryGeneration)
       pendingTileChecks.add(path)
@@ -561,23 +722,48 @@ let dragSelection
 function refreshSelection() {
   for (const tile of $('tiles').children)
     tile.setAttribute('aria-pressed', String(selectedPaths.has(tile.dataset.path)))
+  const bar = $('gallery-bar'), tip = $('gallery-tip'), clear = $('clear-selection')
+  if (bar && tip) {
+    const n = selectedPaths.size
+    bar.classList.toggle('has-selection', n > 0)
+    tip.textContent = n > 0
+      ? '已选 ' + n + ' 张 · 拖入左侧正文光标处'
+      : '单击选图 · ⌘ / Ctrl 多选 · 拖入正文'
+    if (clear) clear.hidden = n === 0
+  }
+}
+if ($('clear-selection')) {
+  $('clear-selection').onclick = () => {
+    selectedPaths.clear()
+    refreshSelection()
+  }
 }
 const dropEditor = $('bodytext')
+function setDropVisual(show) {
+  dropEditor.classList.toggle('drag-target', show)
+  const hint = $('drop-hint')
+  if (hint) {
+    hint.hidden = !show
+    if (show && dragSelection && $('drop-hint-text')) {
+      $('drop-hint-text').textContent = '释放以在光标处插入 ' + dragSelection.paths.length + ' 张图片'
+    }
+  }
+}
 dropEditor.ondragover = (event) => {
   if (!dragSelection || !event.dataTransfer.types.includes('application/x-moye-images')) return
   event.preventDefault()
   event.dataTransfer.dropEffect = 'copy'
-  dropEditor.classList.add('drag-target')
+  setDropVisual(true)
 }
-dropEditor.ondragleave = () => dropEditor.classList.remove('drag-target')
+dropEditor.ondragleave = () => setDropVisual(false)
 document.addEventListener('dragend', () => {
   dragSelection = null
-  dropEditor.classList.remove('drag-target')
+  setDropVisual(false)
 })
 dropEditor.ondrop = (event) => {
   if (!dragSelection || !event.dataTransfer.types.includes('application/x-moye-images')) return
   event.preventDefault()
-  dropEditor.classList.remove('drag-target')
+  setDropVisual(false)
   const drop = dragSelection
   dragSelection = null
   run(async () => {
@@ -703,6 +889,7 @@ actions.deletePicture = () => {
 async function run(fn) {
   if (busy) return
   busy = true
+  $('status-dot')?.classList.add('busy')
   try {
     if (fn === actions.auto)
       await resolveSourcePictures()
@@ -711,6 +898,7 @@ async function run(fn) {
     await note('操作未完成', e.message)
   } finally {
     busy = false
+    $('status-dot')?.classList.remove('busy')
   }
 }
 document
@@ -947,6 +1135,7 @@ actions.chaptertools = async () => {
 }
 function styleMode(open) {
   $('csspane').hidden = !open
+  if ($('title-wrap')) $('title-wrap').hidden = open
   $('ctitle').hidden = open
   $('source-pane').hidden = open
   $('bodytext').hidden = open
@@ -1225,6 +1414,7 @@ const savedSize = localStorage.getItem('editorFontSize')
 if ([...fontSize.options].some(option => option.value === savedSize)) fontSize.value = savedSize
 function applyEditorSize() {
   $('source-pane').style.setProperty('--source-font-size', fontSize.value + 'px')
+  document.dispatchEvent(new Event('editorresize'))
 }
 applyEditorSize()
 fontSize.onchange = () => {
@@ -1232,10 +1422,133 @@ fontSize.onchange = () => {
   localStorage.setItem('editorFontSize', fontSize.value)
 }
 actions.library = () => {
+  const anchor = captureEditorAnchor()
   const el = document.querySelector('.library')
   el.hidden = !el.hidden
+  if ($('library-splitter')) $('library-splitter').hidden = el.hidden
+  const btn = document.querySelector('[data-a="library"]')
+  if (btn) {
+    btn.classList.toggle('active', !el.hidden)
+    btn.setAttribute('aria-expanded', String(!el.hidden))
+  }
+  restoreEditorAnchor(anchor)
   scheduleTiles()
 }
+// Theme switcher (素纸 / 暖纸 / 墨夜)
+;(() => {
+  const valid = new Set(['light', 'warm', 'dark'])
+  const applyTheme = (name) => {
+    const theme = valid.has(name) ? name : 'light'
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('moyeTheme', theme)
+    document.querySelectorAll('#theme-switcher [data-theme-val]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.themeVal === theme)
+    })
+  }
+  applyTheme(localStorage.getItem('moyeTheme') || 'light')
+  $('theme-switcher')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-theme-val]')
+    if (btn) applyTheme(btn.dataset.themeVal)
+  })
+})()
+// Preview viewport mode (自适应 / 阅读器 / 手机)
+;(() => {
+  const stage = $('preview-stage')
+  if (!stage) return
+  const applyWidth = (mode) => {
+    const next = ['full', 'reader', 'mobile'].includes(mode) ? mode : 'full'
+    stage.dataset.width = next
+    stage.classList.toggle('framed', next !== 'full')
+    localStorage.setItem('previewWidth', next)
+    document.querySelectorAll('#preview-mode [data-width]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.width === next)
+    })
+  }
+  applyWidth(localStorage.getItem('previewWidth') || 'full')
+  $('preview-mode')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-width]')
+    if (btn) applyWidth(btn.dataset.width)
+  })
+})()
+// Quick chapter filter & Undo/Redo toolbar buttons
+$('chapfilter')?.addEventListener('input', applyChapterFilter)
+$('btn-undo')?.addEventListener('click', () => travelHistory(false))
+$('btn-redo')?.addEventListener('click', () => travelHistory(true))
+// Resizable workspace splitters & drawer height
+;(() => {
+  const root = document.documentElement
+  const saved = {
+    chapters: localStorage.getItem('panelW:chapters'),
+    preview: localStorage.getItem('panelW:preview'),
+    library: localStorage.getItem('panelW:library'),
+  }
+  if (saved.chapters) root.style.setProperty('--chapters-w', saved.chapters)
+  if (saved.preview) root.style.setProperty('--preview-w', saved.preview)
+  if (saved.library) root.style.setProperty('--library-w', saved.library)
+  document.querySelectorAll('.splitter[data-resize]').forEach((bar) => {
+    const which = bar.dataset.resize
+    bar.addEventListener('dblclick', () => {
+      root.style.removeProperty('--' + which + '-w')
+      localStorage.removeItem('panelW:' + which)
+    })
+    bar.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      bar.setPointerCapture(e.pointerId)
+      bar.classList.add('dragging')
+      document.body.classList.add('resizing-col')
+      const target =
+        which === 'chapters' ? $('chapters-panel') :
+        which === 'preview' ? $('preview-panel') :
+        $('library-panel')
+      const startX = e.clientX
+      const startW = target.getBoundingClientRect().width
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX
+        const raw = which === 'chapters' ? startW + dx : startW - dx
+        const min = which === 'preview' ? 280 : which === 'library' ? 210 : 180
+        const max = which === 'preview' ? Math.round(window.innerWidth * 0.65) : 420
+        const w = Math.max(min, Math.min(max, Math.round(raw))) + 'px'
+        root.style.setProperty('--' + which + '-w', w)
+        localStorage.setItem('panelW:' + which, w)
+        if (which === 'library') scheduleTiles()
+      }
+      const onUp = () => {
+        bar.classList.remove('dragging')
+        document.body.classList.remove('resizing-col')
+        bar.removeEventListener('pointermove', onMove)
+        bar.removeEventListener('pointerup', onUp)
+        bar.removeEventListener('pointercancel', onUp)
+      }
+      bar.addEventListener('pointermove', onMove)
+      bar.addEventListener('pointerup', onUp)
+      bar.addEventListener('pointercancel', onUp)
+    })
+  })
+  const drawerBar = $('image-list-resizer'), drawer = $('image-list')
+  if (drawerBar && drawer) {
+    drawerBar.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      drawerBar.setPointerCapture(e.pointerId)
+      drawerBar.classList.add('dragging')
+      document.body.classList.add('resizing-row')
+      const startY = e.clientY, startH = drawer.getBoundingClientRect().height
+      const onMove = (ev) => {
+        const h = Math.max(120, Math.min(Math.round(window.innerHeight * 0.62), Math.round(startH - (ev.clientY - startY))))
+        drawer.style.height = h + 'px'
+      }
+      const onUp = () => {
+        drawerBar.classList.remove('dragging')
+        document.body.classList.remove('resizing-row')
+        drawerBar.removeEventListener('pointermove', onMove)
+        drawerBar.removeEventListener('pointerup', onUp)
+        drawerBar.removeEventListener('pointercancel', onUp)
+      }
+      drawerBar.addEventListener('pointermove', onMove)
+      drawerBar.addEventListener('pointerup', onUp)
+      drawerBar.addEventListener('pointercancel', onUp)
+    })
+  }
+})()
 window.addEventListener('keydown', (e) => {
   if (
     (e.ctrlKey || e.metaKey) &&

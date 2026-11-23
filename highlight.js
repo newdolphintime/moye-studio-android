@@ -55,6 +55,7 @@
   }
   editor.addEventListener('scroll', align)
   new ResizeObserver(align).observe(editor)
+  document.addEventListener('editorresize', align)
   // Project rendering announces a change before it replaces the editor's text.
   document.addEventListener('bookchange', () => queueMicrotask(refresh))
   document.addEventListener('chapterselected', refresh)
