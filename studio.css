@@ -552,3 +552,50 @@ body {
   flex-shrink: 0;
   max-height: 60vh;
 }
+
+.term-tools { padding: 0 8px 8px; }
+.term-tools button { padding: 4px 7px; font-size: 12px; }
+#term-status { display: block; margin-top: 4px; }
+.peach-flower { color: #e788ad; font: 18px/1 sans-serif; }
+#chaplist .peach-flower { margin-left: 6px; }
+#source-pane > #term-rail {
+  left: auto;
+  right: 15px;
+  width: 18px;
+  z-index: 2;
+  pointer-events: none;
+}
+.term-marker {
+  position: absolute;
+  left: 0;
+  width: 18px;
+  height: 16px;
+  border: 0;
+  padding: 0;
+  background: #ffffffe6;
+  pointer-events: auto;
+}
+.term-marker:hover { background: #ffe8f1; }
+#term-measure {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  height: auto;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border: 0;
+  margin: 0;
+}
+
+
+.term-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  margin: 6px 5px 0 0;
+}
+.term-option input { margin: 0; }
+#source-pane > #term-rail { overflow: hidden; }
+#bodytext, #source-highlight { padding-right: 36px; }

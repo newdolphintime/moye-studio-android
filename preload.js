@@ -9,6 +9,7 @@ for (const k of [
   'open',
   'save',
   'importText',
+  'importTerms',
   'exportText',
   'folder',
   'css',

@@ -50,6 +50,13 @@
             ><button id="nexthits">下一页</button>
           </div>
         </div>
+        <div class="term-tools">
+          <button id="import-terms">导入字词 TXT</button>
+          <button id="clear-terms" hidden>清除</button>
+          <label class="term-option"><input id="show-chapter-flowers" type="checkbox" checked />目录桃花</label>
+          <label class="term-option"><input id="show-editor-flowers" type="checkbox" checked />编辑区桃花</label>
+          <small id="term-status" role="status"></small>
+        </div>
         <div id="chaplist"></div>
         <div class="stack">
           <button data-a="chaptertools">章节操作</button
@@ -66,6 +73,7 @@
         </div>
         <input id="ctitle" aria-label="章节标题" />
         <div id="source-pane">
+          <div id="term-rail" aria-label="字词命中位置" hidden></div>
           <div id="source-highlight" aria-hidden="true" hidden></div>
           <textarea
           id="bodytext"
@@ -158,6 +166,7 @@
     <script src="html-parser.js"></script>
     <script src="source.js"></script>
     <script src="studio.js"></script>
+    <script src="terms.js"></script>
     <script src="highlight.js"></script>
     <script src="find.js"></script>
     <script src="sentence-pictures.js"></script>

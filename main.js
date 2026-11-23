@@ -223,6 +223,15 @@ const methods = {
     }
     return filePath
   },
+  async importTerms() {
+    const p = await choose([{ name: '字词 TXT', extensions: ['txt'] }])
+    if (!p) return
+    const bytes = await f.readFile(p)
+    let text
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+    catch { text = new TextDecoder('gb18030').decode(bytes) }
+    return { name: path.basename(p), text }
+  },
   async importText(encoding, again) {
     const p = again
       ? importPath
