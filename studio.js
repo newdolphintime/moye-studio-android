@@ -336,7 +336,9 @@ function togglePreview() {
   previewPanel.hidden = !opening
   if ($('preview-splitter')) $('preview-splitter').hidden = !opening
   const button = document.querySelector('[data-a="preview"]')
-  button.textContent = opening ? '收起预览' : '展开预览'
+  const labelEl = button.querySelector('.toggle-label')
+  if (labelEl) labelEl.textContent = opening ? '收起预览' : '展开预览'
+  else button.textContent = opening ? '收起预览' : '展开预览'
   button.setAttribute('aria-expanded', String(opening))
   button.classList.toggle('active', opening)
   frameReady = false
@@ -1434,7 +1436,7 @@ actions.library = () => {
   restoreEditorAnchor(anchor)
   scheduleTiles()
 }
-// Theme switcher (素纸 / 暖纸 / 墨夜)
+// Theme switcher (清素 / 宣纸 / 墨夜)
 ;(() => {
   const valid = new Set(['light', 'warm', 'dark'])
   const applyTheme = (name) => {
@@ -1450,6 +1452,11 @@ actions.library = () => {
     const btn = e.target.closest('[data-theme-val]')
     if (btn) applyTheme(btn.dataset.themeVal)
   })
+  if (!/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)) {
+    document.querySelectorAll('.kbd[data-kbd]').forEach((el) => {
+      el.textContent = 'Ctrl+' + el.dataset.kbd
+    })
+  }
 })()
 // Preview viewport mode (自适应 / 阅读器 / 手机)
 ;(() => {

@@ -426,7 +426,7 @@ app.whenReady().then(() => {
     minWidth: 980,
     minHeight: 660,
     title: '墨页 · EPUB 制作工具',
-    backgroundColor: '#f4f1ea',
+    backgroundColor: '#fafafc',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       sandbox: true,

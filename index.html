@@ -12,9 +12,10 @@
   <body>
     <header class="topbar">
       <div class="brand-group">
-        <span class="brand" aria-label="墨页">
+        <span class="brand" aria-label="墨页 Studio">
           <i class="seal" aria-hidden="true">墨</i>
           <span class="brand-name">墨页</span>
+          <span class="brand-tag" aria-hidden="true">STUDIO</span>
         </span>
         <span class="divider" aria-hidden="true"></span>
         <div class="doc-meta">
@@ -28,12 +29,13 @@
       <div class="toolbar">
         <button
           id="searchtoggle"
-          class="btn-tool"
+          class="btn-tool btn-search-trigger"
           aria-expanded="false"
           title="全书搜索与替换 (Ctrl / ⌘ + F)"
         >
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
           <span>搜索</span>
+          <kbd class="kbd" data-kbd="F">⌘F</kbd>
         </button>
 
         <span class="tool-sep" aria-hidden="true"></span>
@@ -75,6 +77,7 @@
       <aside class="chapters" id="chapters-panel">
         <div class="panel-head">
           <h2>
+            <span class="sec-idx" aria-hidden="true">01</span>
             <span id="sideheading">章节目录</span>
             <span id="count" class="badge"></span>
           </h2>
@@ -130,7 +133,8 @@
         <div class="term-tools" id="term-tools">
           <div class="term-btn-row">
             <button id="import-terms" type="button" title="导入逗号分隔的字词 TXT 进行桃花高亮标记">
-              <span class="peach-mini" aria-hidden="true">✿</span> 导入字词
+              <span class="peach-mini" aria-hidden="true">✿</span>
+              <span>导入字词</span>
             </button>
             <button id="clear-terms" type="button" hidden>清除</button>
           </div>
@@ -158,86 +162,97 @@
       <div class="splitter" data-resize="chapters" role="separator" aria-orientation="vertical" title="拖动调整章节栏宽度（双击重置）"></div>
 
       <section class="editor">
-        <div class="bar editor-bar">
-          <div class="bar-left">
-            <h2>章节 HTML 源码</h2>
-            <div class="history-btns" role="group" aria-label="撤销与重做">
-              <button id="btn-undo" type="button" class="icon-btn" title="撤销 (Ctrl / ⌘ + Z)" disabled>
-                <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4L2.5 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 1 1 0 7H7"/></svg>
-              </button>
-              <button id="btn-redo" type="button" class="icon-btn" title="重做 (Ctrl / ⌘ + Shift + Z)" disabled>
-                <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4l3 3-3 3"/><path d="M13 7H6.5a3.5 3.5 0 1 0 0 7H9"/></svg>
+        <div class="editor-shell">
+          <div class="bar editor-bar">
+            <div class="bar-left">
+              <h2>
+                <span class="sec-idx" aria-hidden="true">02</span>
+                <span>章节源码</span>
+                <span class="lang-chip" aria-hidden="true">HTML</span>
+              </h2>
+              <div class="history-btns" role="group" aria-label="撤销与重做">
+                <button id="btn-undo" type="button" class="icon-btn" title="撤销 (Ctrl / ⌘ + Z)" disabled>
+                  <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4L2.5 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 1 1 0 7H7"/></svg>
+                </button>
+                <button id="btn-redo" type="button" class="icon-btn" title="重做 (Ctrl / ⌘ + Shift + Z)" disabled>
+                  <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4l3 3-3 3"/><path d="M13 7H6.5a3.5 3.5 0 1 0 0 7H9"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="bar-right">
+              <label class="right-click-option chip-check" title="在正文源码区右键，从当前素材目录随机插入一张全书未用的图片">
+                <input id="right-click-picture" type="checkbox" />
+                <span>右键插图</span>
+              </label>
+              <button data-a="meta" title="编辑书名、作者、语言与封面">
+                <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 1 3 12z"/><path d="M6 6h4M6 8.5h3"/></svg>
+                <span>书籍信息</span>
               </button>
             </div>
           </div>
-          <div class="bar-right">
-            <label class="right-click-option chip-check" title="在正文源码区右键，从当前素材目录随机插入一张全书未用的图片">
-              <input id="right-click-picture" type="checkbox" />
-              <span>右键插图</span>
-            </label>
-            <button data-a="meta" title="编辑书名、作者、语言与封面">
-              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 1 3 12z"/><path d="M6 6h4M6 8.5h3"/></svg>
-              <span>书籍信息</span>
-            </button>
+
+          <div class="title-wrap" id="title-wrap">
+            <span class="title-prefix" aria-hidden="true">H1</span>
+            <input id="ctitle" aria-label="章节标题" placeholder="输入章节标题…" />
           </div>
-        </div>
 
-        <div class="title-wrap" id="title-wrap">
-          <input id="ctitle" aria-label="章节标题" placeholder="输入章节标题…" />
-        </div>
-
-        <div id="source-pane">
-          <div id="term-rail" aria-label="字词命中位置" hidden></div>
-          <div id="source-highlight" aria-hidden="true" hidden></div>
-          <textarea
-            id="bodytext"
-            spellcheck="false"
-            placeholder="在这里写下正文，或点击顶部「导入 TXT」导入一本小说。"
-            aria-label="章节 HTML 源码"
-          ></textarea>
-          <div id="drop-hint" class="drop-hint" aria-hidden="true" hidden>
-            <span id="drop-hint-text">释放以在光标处插入图片</span>
-          </div>
-        </div>
-
-        <div id="csspane" hidden>
-          <div class="css-toolbar">
-            <span class="css-label">全书样式表 · <code>EPUB/style.css</code></span>
-            <div class="row">
-              <button id="importstyle" type="button">导入 CSS</button>
-              <button id="resetstyle" type="button">恢复默认</button>
-              <button id="closestyle" type="button" class="primary">返回正文</button>
+          <div id="source-pane">
+            <div id="term-rail" aria-label="字词命中位置" hidden></div>
+            <div id="source-highlight" aria-hidden="true" hidden></div>
+            <textarea
+              id="bodytext"
+              spellcheck="false"
+              placeholder="在这里写下正文，或点击顶部「导入 TXT」导入一本小说。"
+              aria-label="章节 HTML 源码"
+            ></textarea>
+            <div id="drop-hint" class="drop-hint" aria-hidden="true" hidden>
+              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+              <span id="drop-hint-text">释放以在光标处插入图片</span>
             </div>
           </div>
-          <textarea
-            id="stylesheet"
-            spellcheck="false"
-            aria-label="全书 CSS"
-          ></textarea>
-        </div>
 
-        <div class="foot editor-foot">
-          <span id="pos" class="pos-stat"></span>
-          <div class="foot-controls">
-            <select id="editor-size" aria-label="编辑字号" title="源码编辑字号">
-              <option value="10">10 px</option>
-              <option value="12">12 px</option>
-              <option value="14" selected>14 px</option>
-              <option value="16">16 px</option>
-              <option value="18">18 px</option>
-              <option value="20">20 px</option>
-              <option value="24">24 px</option>
-            </select>
-            <label class="highlight-option chip-check" title="用底纹区分 HTML 标签与正文">
-              <input type="checkbox" id="highlight-tags" />
-              <span>标签高亮</span>
-            </label>
+          <div id="csspane" hidden>
+            <div class="css-toolbar">
+              <span class="css-label">全书样式表 <code>EPUB/style.css</code></span>
+              <div class="row">
+                <button id="importstyle" type="button">导入 CSS</button>
+                <button id="resetstyle" type="button">恢复默认</button>
+                <button id="closestyle" type="button" class="primary">返回正文</button>
+              </div>
+            </div>
+            <textarea
+              id="stylesheet"
+              spellcheck="false"
+              aria-label="全书 CSS"
+            ></textarea>
           </div>
-          <div class="spacer"></div>
-          <div class="foot-actions">
-            <button id="delete-picture" class="btn-danger" data-a="deletePicture" hidden>删除此图</button>
-            <button data-a="exportText" title="按当前章节顺序另存为 UTF-8 TXT">另存 TXT</button>
-            <button data-a="bookpics" title="查看全书已插入的图片明细">插图列表</button>
+
+          <div class="foot editor-foot">
+            <span id="pos" class="pos-stat"></span>
+            <div class="foot-controls">
+              <div class="field-chip" title="源码编辑字号">
+                <span class="field-prefix" aria-hidden="true">Aa</span>
+                <select id="editor-size" aria-label="编辑字号">
+                  <option value="10">10 px</option>
+                  <option value="12">12 px</option>
+                  <option value="14" selected>14 px</option>
+                  <option value="16">16 px</option>
+                  <option value="18">18 px</option>
+                  <option value="20">20 px</option>
+                  <option value="24">24 px</option>
+                </select>
+              </div>
+              <label class="highlight-option chip-check" title="用底纹区分 HTML 标签与正文">
+                <input type="checkbox" id="highlight-tags" />
+                <span>标签高亮</span>
+              </label>
+            </div>
+            <div class="spacer"></div>
+            <div class="foot-actions">
+              <button id="delete-picture" class="btn-danger" data-a="deletePicture" hidden>删除此图</button>
+              <button data-a="exportText" title="按当前章节顺序另存为 UTF-8 TXT">另存 TXT</button>
+              <button data-a="bookpics" title="查看全书已插入的图片明细">插图列表</button>
+            </div>
           </div>
         </div>
       </section>
@@ -246,14 +261,20 @@
 
       <section class="preview" id="preview-panel" hidden>
         <div class="bar preview-bar">
-          <h2>排版预览</h2>
+          <h2>
+            <span class="sec-idx" aria-hidden="true">03</span>
+            <span>排版预览</span>
+          </h2>
           <div class="preview-tools">
             <div class="seg-group" id="preview-mode" role="group" aria-label="预览视口宽度">
               <button type="button" data-width="full" class="active" title="铺满预览区域">自适应</button>
               <button type="button" data-width="reader" title="模拟电纸书 / 平板宽度 (540px)">阅读器</button>
               <button type="button" data-width="mobile" title="模拟手机阅读宽度 (390px)">手机</button>
             </div>
-            <button data-a="css" title="编辑全书 EPUB CSS 样式表">编辑 CSS</button>
+            <button data-a="css" title="编辑全书 EPUB CSS 样式表">
+              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5"/></svg>
+              <span>样式</span>
+            </button>
           </div>
         </div>
         <div id="preview-stage" class="preview-stage"></div>
@@ -263,7 +284,11 @@
 
       <aside class="library" id="library-panel">
         <div class="bar">
-          <h2>图片素材库 <span id="gallery-count" class="badge" hidden></span></h2>
+          <h2>
+            <span class="sec-idx" aria-hidden="true">04</span>
+            <span>图片素材库</span>
+            <span id="gallery-count" class="badge" hidden></span>
+          </h2>
           <button data-a="dirs" title="管理素材目录优先级、启用状态或重新定位">管理</button>
         </div>
 
@@ -282,9 +307,11 @@
 
         <div id="gallery">
           <div id="gallery-empty" class="gallery-empty" hidden>
-            <svg class="empty-ic" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="3"/><circle cx="11.5" cy="13" r="2.2"/><path d="M5 23l6.5-6.5 4.5 4.5 3.5-3.5L27 24"/></svg>
+            <div class="empty-badge" aria-hidden="true">
+              <svg class="empty-ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.5"/><path d="M4 17l4.5-4.5 3.5 3.5 2.5-2.5L20 18"/></svg>
+            </div>
             <p>还没有图片素材目录</p>
-            <span>添加本地图片文件夹，支持拖拽多图插画与自动排图</span>
+            <span>添加本地图片文件夹，支持多选拖拽插画与自动排图</span>
           </div>
           <div id="tiles"></div>
         </div>
@@ -305,7 +332,10 @@
     <section id="image-list" aria-label="已插入图片列表" hidden>
       <div id="image-list-resizer" class="drawer-resizer" role="separator" aria-orientation="horizontal" title="拖动调整插图列表高度"></div>
       <div class="bar drawer-bar">
-        <h2>已插入图片 <small id="image-list-count" class="badge"></small></h2>
+        <h2>
+          <span>已插入图片</span>
+          <small id="image-list-count" class="badge"></small>
+        </h2>
         <span class="drawer-hint">点击行可定位到对应章节源码</span>
         <div class="spacer"></div>
         <button id="fold-images" type="button">收起</button>
@@ -335,13 +365,19 @@
       <div class="spacer"></div>
       <div class="status-right">
         <div class="theme-switcher" id="theme-switcher" role="group" aria-label="界面主题">
-          <button type="button" data-theme-val="light" class="active" title="素纸浅色主题">素纸</button>
-          <button type="button" data-theme-val="warm" title="宣纸护眼暖色主题">暖纸</button>
+          <button type="button" data-theme-val="light" class="active" title="清素浅色主题">清素</button>
+          <button type="button" data-theme-val="warm" title="宣纸暖调主题">宣纸</button>
           <button type="button" data-theme-val="dark" title="墨夜深色主题">墨夜</button>
         </div>
         <span class="foot-sep" aria-hidden="true"></span>
-        <button data-a="preview" class="btn-foot-toggle" aria-controls="preview-panel" aria-expanded="false">展开预览</button>
-        <button data-a="library" class="btn-foot-toggle active" aria-controls="library-panel" aria-expanded="true">素材栏</button>
+        <button data-a="preview" class="btn-foot-toggle" aria-controls="preview-panel" aria-expanded="false">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M8.5 3v10"/></svg>
+          <span class="toggle-label">展开预览</span>
+        </button>
+        <button data-a="library" class="btn-foot-toggle active" aria-controls="library-panel" aria-expanded="true">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M10.5 3v10"/></svg>
+          <span class="toggle-label">素材栏</span>
+        </button>
       </div>
     </footer>
 
