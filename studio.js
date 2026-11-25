@@ -90,6 +90,7 @@ function scheduleDraft() {
 }
 function mark(v = true, input) {
   if (v) {
+    rememberPictures()
     recordChapters(input)
     scheduleDraft()
     editRevision++
@@ -124,13 +125,34 @@ function modal(title, html, ok = '确定', showCancel = true) {
 }
 const note = (title, msg) => modal(title, '<pre>' + esc(msg) + '</pre>', '关闭', false)
 async function askDiscard() {
-  return !dirty || (await modal('放弃当前未保存的修改？', '', '继续'))
+  if (!dirty) return true
+  const choice = await studioAPI.unsavedChoice()
+  if (choice === 0) return await save()
+  return choice === 1
 }
 function excludedAssets() {
   const entries = new Set(used.keys())
+  for (const entry of book.pictureHistory || []) {
+    entries.add(entry.pic.path)
+    if (entry.pic.hash) entries.add(entry.pic.hash)
+  }
   for (const c of book.chapters)
     for (const pic of c.pictures) entries.add(pic.path)
   return [...entries]
+}
+function rememberPictures() {
+  const history = new Map((book.pictureHistory || []).map(entry => [entry.pic.path, entry]))
+  for (const c of [...(priorChapters?.chapters || []), ...book.chapters])
+    for (const pic of c.pictures) {
+      const old = history.get(pic.path)
+      history.set(pic.path, { chapterId: c.id, title: c.title,
+        pic: { ...old?.pic, ...pic } })
+    }
+  book.pictureHistory = [...history.values()]
+}
+function wasPictureUsed(pic) {
+  return (book.pictureHistory || []).some(entry =>
+    entry.pic.path === pic.path || (pic.hash && entry.pic.hash === pic.hash))
 }
 function rebuildUsed() {
   used = new Map()
@@ -211,6 +233,8 @@ function selectChapter(i, at = 0) {
   const c = chapter()
   if (c.source === undefined) Source.update(c, Source.raw(c))
   $('bodytext').value = Source.raw(c)
+  $('bodytext').setSelectionRange(0, 0)
+  $('bodytext').scrollTop = 0
   document.dispatchEvent(new Event('chapterselected'))
   chapterList()
   drawPos()
@@ -618,7 +642,8 @@ let galleryGeneration = 0
 function updateTileLabel(btn) {
   const inserted = used.has(btn.dataset.hash)
   btn.classList.toggle('used', inserted)
-  const label = base(btn.dataset.path)
+  const deleted = !inserted && wasPictureUsed({ path: btn.dataset.path, hash: btn.dataset.hash })
+  const label = (deleted ? '已删除 · ' : '') + base(btn.dataset.path)
   if (btn.lastChild.textContent !== label) btn.lastChild.textContent = label
 }
 function checkVisibleTiles() {
@@ -709,7 +734,7 @@ function paintGallery() {
     btn.style.top = Math.floor(index / 2) * TILE_ROW_H + 2 + 'px'
     btn.style.left = index % 2 ? 'calc(50% + 3px)' : '6px'
     updateTileLabel(btn)
-    if (used.size && !btn.dataset.hash && activeTileChecks.get(path) !== galleryGeneration)
+    if ((used.size || book.pictureHistory?.length) && !btn.dataset.hash && activeTileChecks.get(path) !== galleryGeneration)
       pendingTileChecks.add(path)
   })
   checkVisibleTiles()
@@ -790,10 +815,17 @@ dropEditor.ondrop = (event) => {
     status('已插入 ' + batch.length + ' 张图片' + (skipped ? '，跳过 ' + skipped + ' 张重复图片' : ''))
   })
 }
-function insertPicturesAtCaret(offset, pictures, scrollTop) {
+function insertPicturesAtCaret(offset, pictures, scrollTop, end = offset) {
   const editor = $('bodytext')
-  const { at, html, caret } = Source.atCaret(chapter(), offset, pictures)
-  editor.setRangeText(html, at, at, 'end')
+  if (pictures.some(wasPictureUsed)) {
+    status('本工程已使用过此图片，已跳过')
+    return
+  }
+  const c = chapter()
+  const candidate = { ...c }
+  if (end > offset) Source.splice(candidate, offset, end, '')
+  const { at, caret } = Source.atCaret(candidate, offset, pictures)
+  Source.update(c, Source.raw(candidate), candidate.pictures)
   change()
   editor.focus({ preventScroll: true })
   editor.setSelectionRange(caret, caret)
@@ -824,6 +856,7 @@ async function photo(p) {
   await resolveSourcePictures()
   const m = await studioAPI.meta(p),
     hit = used.get(m.hash)
+  if (!hit && wasPictureUsed(m)) return status('此图片已从正文删除，本工程将跳过该素材')
   const promise = modal(
     base(p),
     '<img class="photo" id="big" src="' +
@@ -881,6 +914,32 @@ async function resolveSourcePictures() {
   rebuildUsed()
 }
 const actions = {}
+actions.lastPicture = () => {
+  const node = Source.inspect(chapter()).images.at(-1)
+  if (!node) return status('当前章节没有图片标签')
+  styleMode(false)
+  const editor = $('bodytext'), loc = node.sourceCodeLocation
+  editor.focus({ preventScroll: true })
+  editor.setSelectionRange(loc.startOffset, loc.endOffset)
+  const css = getComputedStyle(editor), mirror = document.createElement('div')
+  Object.assign(mirror.style, {
+    position: 'fixed', visibility: 'hidden', pointerEvents: 'none', top: '0',
+    width: editor.clientWidth + 'px', boxSizing: 'border-box',
+    padding: css.padding, font: css.font, lineHeight: css.lineHeight,
+    letterSpacing: css.letterSpacing, whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word', tabSize: css.tabSize,
+  })
+  mirror.textContent = editor.value.slice(0, loc.startOffset)
+  const marker = document.createElement('span')
+  marker.textContent = '<'
+  mirror.append(marker)
+  document.body.append(mirror)
+  editor.scrollTop = Math.max(0, marker.offsetTop - editor.clientHeight / 3)
+  mirror.remove()
+  editor.dispatchEvent(new Event('scroll'))
+  cursor()
+  scrollPreviewTo(loc.startOffset)
+}
 actions.deletePicture = () => {
   const index = selectedPictureIndex()
   if (index < 0) return
@@ -917,7 +976,13 @@ function restoreProject(next, message) {
   draftTimer = null
   clearTimeout(paintTimer)
   book = next
-  delete book.assetHistory // Older projects stored paths after their last reference was removed.
+  priorChapters = null
+  book.pictureHistory ||= []
+  for (const [path, hash] of Object.entries(book.assetHistory || {}))
+    if (!book.pictureHistory.some(entry => entry.pic.path === path))
+      book.pictureHistory.push({ title: '历史素材', pic: { path, hash, line: 0 } })
+  delete book.assetHistory
+  rememberPictures()
   for (const c of book.chapters)
     if (c.source !== undefined) Source.update(c, c.source)
   const view = book.editorState || {}
@@ -954,8 +1019,26 @@ async function save(as = false) {
       await studioAPI.clearDraft()
     }
     status(dirty ? '工程已保存，另有新修改' : '工程已保存')
+    return !dirty
   }
+  return false
 }
+studioAPI.oncloseRequested(() => {
+  if (busy || $('modal').open) {
+    status('请先完成当前操作，再关闭软件')
+    return
+  }
+  run(async () => {
+    let discard = false
+    if (dirty) {
+      const choice = await studioAPI.unsavedChoice()
+      if (choice === 2) return
+      if (choice === 0 && !(await save())) return
+      discard = choice === 1
+    }
+    await studioAPI.finishClose(discard)
+  })
+})
 actions.save = () => save()
 actions.saveAs = () => save(true)
 actions.exportText = async () => {
@@ -1148,6 +1231,45 @@ function styleMode(open) {
   }
 }
 actions.css = () => styleMode($('csspane').hidden)
+const styleTemplateKey = 'moyeCssTemplates'
+function readStyleTemplates() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(styleTemplateKey) || '[]')
+    return Array.isArray(saved) ? saved.filter(item =>
+      typeof item.name === 'string' && typeof item.css === 'string') : []
+  } catch { return [] }
+}
+function drawStyleTemplates(selected) {
+  const select = $('css-template')
+  select.replaceChildren(new Option('选择 CSS 模板', ''))
+  for (const item of readStyleTemplates()) select.add(new Option(item.name, item.name))
+  if (selected) select.value = selected
+}
+drawStyleTemplates()
+$('save-style-template').onclick = () => run(async () => {
+  const css = $('stylesheet').value
+  if (!(await modal('保存 CSS 模板', label('模板名称', field('style-template-name', $('css-template').value))))) return
+  const name = $('style-template-name').value.trim()
+  if (!name) return status('请输入模板名称')
+  const templates = readStyleTemplates()
+  const existing = templates.findIndex(item => item.name === name)
+  if (existing >= 0 && !(await modal('覆盖同名模板？', '<p>' + esc(name) + '</p>', '覆盖'))) return
+  const item = { name, css }
+  if (existing >= 0) templates[existing] = item
+  else templates.push(item)
+  localStorage.setItem(styleTemplateKey, JSON.stringify(templates))
+  drawStyleTemplates(name)
+  status('已保存 CSS 模板 · ' + name)
+})
+$('apply-style-template').onclick = () => run(async () => {
+  const item = readStyleTemplates().find(item => item.name === $('css-template').value)
+  if (!item) return status('请先选择 CSS 模板')
+  if (!(await modal('套用「' + item.name + '」？', '<p>将替换当前全书的 CSS 样式。</p>', '套用'))) return
+  $('stylesheet').value = book.css = item.css
+  mark()
+  preview()
+  status('已套用 CSS 模板 · ' + item.name)
+})
 $('closestyle').onclick = () => styleMode(false)
 $('stylesheet').oninput = () => {
   book.css = $('stylesheet').value
@@ -1317,6 +1439,7 @@ actions.auto = async () => {
         base(x.p.path),
     )
     .join('\n')
+  if (!plan.length) return note('没有可插入的图片', '所选范围没有可排图的位置，或素材目录中没有本工程尚未使用的可读图片。')
   if (
     !(await modal(
       '确认插图分布',
@@ -1333,7 +1456,6 @@ actions.auto = async () => {
     status('已取消排图')
     return
   }
-  if (!plan.length) return status('没有可插入的图片')
   if (editRevision !== revision || chapter() !== selectedChapter)
     return status('正文或当前章节已更改，请重新预览排图')
   const originalLength = Source.raw(selectedChapter).length

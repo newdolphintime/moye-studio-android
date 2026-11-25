@@ -216,6 +216,9 @@
               <span class="css-label">全书样式表 <code>EPUB/style.css</code></span>
               <div class="row">
                 <button id="importstyle" type="button">导入 CSS</button>
+                <select id="css-template" aria-label="CSS 模板"></select>
+                <button id="save-style-template" type="button">保存为模板</button>
+                <button id="apply-style-template" type="button">套用模板</button>
                 <button id="resetstyle" type="button">恢复默认</button>
                 <button id="closestyle" type="button" class="primary">返回正文</button>
               </div>
@@ -250,6 +253,7 @@
             <div class="spacer"></div>
             <div class="foot-actions">
               <button id="delete-picture" class="btn-danger" data-a="deletePicture" hidden>删除此图</button>
+              <button data-a="lastPicture" title="跳到当前章节最后一个 img 标签">最后插图</button>
               <button data-a="exportText" title="按当前章节顺序另存为 UTF-8 TXT">另存 TXT</button>
               <button data-a="bookpics" title="查看全书已插入的图片明细">插图列表</button>
             </div>

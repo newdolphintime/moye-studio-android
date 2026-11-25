@@ -11,13 +11,13 @@
       )
         return
       if (!directory) {
-        status('请先在图片素材库中添加并选择文件夹')
+        await note('请选择素材目录', '请先在图片素材库中添加并选择文件夹。')
         return
       }
       await resolveSourcePictures()
       const [pic] = await studioAPI.plan([directory.path], excludedAssets(), 1)
       if (!pic) {
-        status('当前目录没有可用的未插入图片')
+        await note('没有可插入的图片', '当前素材目录为空，或其中的图片均已在本工程使用、删除，或无法读取。请切换素材目录或添加新的图片。')
         return
       }
       if (
@@ -27,7 +27,7 @@
         used.has(pic.hash)
       )
         return
-      insertPicturesAtCaret(anchor.end, [pic], editor.scrollTop)
+      insertPicturesAtCaret(anchor.start, [pic], editor.scrollTop, anchor.end)
       status('已插入 · ' + base(pic.path))
     })
   }
@@ -39,8 +39,10 @@
     if (!rightClick.checked || event.button !== 2) return
     event.preventDefault()
     const c = chapter()
-    const end = editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd
-    insertRandom({ chapter: c, text: Source.raw(c), end })
+    insertRandom({
+      chapter: c, text: Source.raw(c),
+      start: editor.selectionStart, end: editor.selectionEnd,
+    })
   })
   let folded = false,
     lastList = '',
@@ -49,11 +51,15 @@
     const rows = book.chapters.flatMap((c) =>
       c.pictures.map((pic, i) => ({ c, pic, i })),
     )
+    const activePaths = new Set(rows.map(row => row.pic.path))
+    for (const entry of book.pictureHistory || [])
+      if (!activePaths.has(entry.pic.path))
+        rows.push({ c: { id: entry.chapterId, title: entry.title }, pic: entry.pic, deleted: true })
     const section = $('image-list')
     section.hidden = folded || (!rows.length && !force)
     $('image-list-count').textContent = rows.length + ' 张'
     const key = JSON.stringify(
-      rows.map(({ c, pic }) => [c.id, c.title, pic.path, pic.line]),
+      rows.map(({ c, pic, deleted }) => [c.id, c.title, pic.path, pic.line, !!deleted]),
     )
     if (listedBook === book && lastList === key && !force) return
     listedBook = book
@@ -61,10 +67,12 @@
     const body = $('image-list-body')
     body.replaceChildren()
     $('image-list-empty').hidden = rows.length > 0
-    for (const { c, pic, i } of rows) {
+    for (const { c, pic, i, deleted } of rows) {
       const tr = body.insertRow()
+      if (deleted) tr.className = 'deleted-picture'
       tr.title = '点击定位到「' + c.title + '」中的此插图'
       tr.onclick = () => {
+        if (deleted) return
         const idx = book.chapters.indexOf(c)
         if (idx < 0) return
         selectChapter(idx, pic.line)
@@ -97,7 +105,8 @@
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'btn-danger'
-      button.textContent = '删除'
+      button.textContent = deleted ? '已删除' : '删除'
+      button.disabled = !!deleted
       button.onclick = (event) => {
         event.stopPropagation()
         run(async () => {

@@ -49,6 +49,7 @@ async function choose(filters, dir = false) {
   return r.filePaths[0] || null
 }
 function grantBook(b) {
+  for (const entry of b.pictureHistory || []) allowed.add(entry.pic.path)
   for (const c of b.chapters)
     for (const pic of c.pictures) allowed.add(pic.path)
   if (b.cover) allowed.add(b.cover)
@@ -139,6 +140,26 @@ async function activateProject(p, b) {
   return b
 }
 const methods = {
+  async unsavedChoice() {
+    const result = await dialog.showMessageBox(win, {
+      type: 'question', message: '当前工程有未保存的修改',
+      detail: '是否先保存编辑内容？', buttons: ['保存', '放弃修改', '返回编辑'],
+      defaultId: 0, cancelId: 2,
+    })
+    return result.response
+  },
+  async finishClose(discard) {
+    if (busy || (modified && !discard)) return false
+    discardDrafts = true
+    try {
+      await clearDraft()
+      win.destroy()
+      return true
+    } catch (e) {
+      discardDrafts = false
+      throw e
+    }
+  },
   draft(b) {
     if (discardDrafts || (activeBookId && activeBookId !== b.id)) return
     const target = projectPath
@@ -437,27 +458,9 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.loadFile('index.html')
-  let closing = false
   win.on('close', (e) => {
-    if (closing) return e.preventDefault()
-    if (busy) return e.preventDefault()
-    if (modified) {
-      e.preventDefault()
-      if (dialog.showMessageBoxSync(win, {
-          type: 'question',
-          message: '项目有未保存的修改，直接关闭？',
-          buttons: ['返回编辑', '放弃修改并关闭'],
-          defaultId: 0,
-          cancelId: 0,
-        }) === 0) return
-      closing = true
-      discardDrafts = true
-      clearDraft().then(() => win.destroy()).catch(err => {
-        closing = false
-        discardDrafts = false
-        dialog.showErrorBox('无法清除恢复草稿', err.message)
-      })
-    }
+    e.preventDefault()
+    if (!busy) win.webContents.send('closeRequested')
   })
 })
 app.on('window-all-closed', () => app.quit())
