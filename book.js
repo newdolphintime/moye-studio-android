@@ -44,6 +44,12 @@ const Book = (() => {
       out[0].title = '正文'
     return out
   }
+  function single(raw, title = '正文') {
+    const text = String(raw || '')
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n|\r/g, '\n')
+    return [chapter((title || '').trim() || '正文', text)]
+  }
   const esc = (value) =>
     String(value).replace(
       /[&<>"']/g,
@@ -183,6 +189,7 @@ const Book = (() => {
     chapter,
     create,
     parse,
+    single,
     esc,
     heading,
     paragraph,

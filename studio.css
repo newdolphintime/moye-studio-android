@@ -1494,6 +1494,14 @@ h2 {
   flex-wrap: wrap;
 }
 
+.css-toolbar select {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-btn);
+}
+
 .css-label {
   display: inline-flex;
   align-items: center;
@@ -2402,7 +2410,7 @@ pre {
 }
 
 /* ---------- Container-Aware Compacting (when Preview opens or splitters narrow) ---------- */
-@container (max-width: 470px) {
+@container (max-width: 520px) {
   .editor-bar {
     padding: 0 10px;
     gap: 6px;
@@ -2426,14 +2434,15 @@ pre {
   }
 }
 
-@container (max-width: 390px) {
+@container (max-width: 440px) {
   .editor-bar .sec-idx {
     display: none;
   }
   .editor-bar .chip-check {
     padding: 4px 6px;
   }
-  .editor-bar button[data-a='meta'] {
+  .editor-bar button[data-a='meta'],
+  .editor-bar button[data-a='splitChapter'] {
     padding: 0 7px;
   }
 }

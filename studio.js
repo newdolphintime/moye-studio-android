@@ -1056,24 +1056,57 @@ actions.import = async () => {
       '文本编码',
       '<select id="enc"><option value="auto">自动识别</option><option value="utf-8">UTF-8</option><option value="gb18030">GBK / GB18030</option></select>',
     ) +
+      label(
+        '分章方式',
+        '<select id="import-split-mode"><option value="auto">按正则自动分章</option><option value="none">不分章（整本作为单章导入）</option></select>',
+      ) +
+      '<div id="import-rule-wrap">' +
       label('章节标题匹配规则', field('rule', book.rule)) +
-      '<pre id="sample"></pre><p>导入后将以本次识别结果替换项目正文和插图。</p>',
+      '</div>' +
+      '<div id="import-title-wrap" hidden>' +
+      label('单章标题', field('single-title', data.name || '正文')) +
+      '</div>' +
+      '<pre id="sample"></pre><p id="import-tip">导入后将以本次识别结果替换项目正文和插图。</p>',
     '采用分章结果',
   )
   function show() {
+    const mode = $('import-split-mode').value
+    const noSplit = mode === 'none'
+    $('import-rule-wrap').hidden = noSplit
+    $('import-title-wrap').hidden = !noSplit
+    $('ok').textContent = noSplit ? '整本导入' : '采用分章结果'
+    $('import-tip').textContent = noSplit
+      ? '导入后将整本放入单章，之后可在编辑页点击「分章」手动或按规则拆分章节。'
+      : '导入后将以本次识别结果替换项目正文和插图。'
     try {
-      parsed = Book.parse(data.text, $('rule').value)
-      $('sample').textContent =
-        data.codec.toUpperCase() +
-        ' · ' +
-        parsed.length +
-        ' 章\n' +
-        parsed
-          .slice(0, 8)
-          .map((c) => c.title)
-          .join(' / ') +
-        '\n\n' +
-        data.text.slice(0, 320)
+      if (noSplit) {
+        parsed = Book.single(data.text, $('single-title').value || data.name || '正文')
+        const lines = parsed[0].text ? parsed[0].text.split('\n').length : 0
+        const chars = parsed[0].text.replace(/\s+/g, '').length
+        $('sample').textContent =
+          data.codec.toUpperCase() +
+          ' · 不分章（整本 1 章，' +
+          lines.toLocaleString() +
+          ' 段 · ' +
+          chars.toLocaleString() +
+          ' 字）\n章名：' +
+          parsed[0].title +
+          '\n\n' +
+          data.text.slice(0, 320)
+      } else {
+        parsed = Book.parse(data.text, $('rule').value)
+        $('sample').textContent =
+          data.codec.toUpperCase() +
+          ' · ' +
+          parsed.length +
+          ' 章\n' +
+          parsed
+            .slice(0, 8)
+            .map((c) => c.title)
+            .join(' / ') +
+          '\n\n' +
+          data.text.slice(0, 320)
+      }
       $('ok').disabled = false
     } catch (e) {
       $('sample').textContent = e.message
@@ -1093,19 +1126,26 @@ actions.import = async () => {
       status(e.message)
     }
   }
+  $('import-split-mode').onchange = show
   $('rule').onchange = show
   $('rule').oninput = show
+  $('single-title').oninput = show
   show()
   const ok = await promise
   $('ok').disabled = false
   if (!ok) return
+  const noSplit = $('import-split-mode').value === 'none'
   book.chapters = parsed
-  book.rule = $('rule').value
+  if (!noSplit) book.rule = $('rule').value
   if (book.title === '未命名作品') book.title = data.name
   ci = 0
   mark()
   render()
-  status('已导入 ' + parsed.length + ' 章')
+  status(
+    noSplit
+      ? '已整本导入（未分章，可在编辑页随时分章）'
+      : '已导入 ' + parsed.length + ' 章',
+  )
 }
 actions.meta = async () => {
   let cover = book.cover
@@ -1148,6 +1188,257 @@ actions.section = async () => {
     status('已设置 ' + book.chapters.length + ' 个 Section')
   }
 }
+function wrapperTagsFor(node) {
+  let close = '',
+    reopen = ''
+  for (
+    let parent = node?.parentNode;
+    parent?.tagName;
+    parent = parent.parentNode
+  ) {
+    close += '</' + parent.tagName + '>'
+    reopen =
+      '<' +
+      parent.tagName +
+      parent.attrs
+        .filter((a) => a.name !== 'id')
+        .map((a) => ' ' + a.name + '="' + esc(a.value) + '"')
+        .join('') +
+      '>' +
+      reopen
+  }
+  return { close, reopen }
+}
+function splitChapterAtPara(c, paraNode, newTitle, consumePara = false) {
+  const source = Source.raw(c),
+    loc = paraNode?.sourceCodeLocation,
+    beforeEnd = loc ? loc.startOffset : source.length,
+    afterStart = loc ? (consumePara ? loc.endOffset : loc.startOffset) : source.length
+  const title = (newTitle || '').trim() || '新章节',
+    next = Book.chapter(title),
+    assets = c.pictures.slice()
+  const { close, reopen } = wrapperTagsFor(paraNode)
+  const head = source.slice(0, beforeEnd).replace(/\s+$/, '')
+  const tail = source.slice(afterStart).replace(/^(?:\r?\n)+/, '')
+  Source.update(next, '<h1>' + esc(title) + '</h1>\n' + reopen + tail, assets)
+  Source.update(c, head + close, assets)
+  return next
+}
+function planRuleSplit(c, ruleStr) {
+  if (!ruleStr) throw Error('请输入章节标题匹配规则')
+  const re = new RegExp(ruleStr, 'u')
+  const { paras, images, source } = Source.inspect(c)
+  const matches = paras.filter((p) => re.test(Source.text(p).trim()))
+  if (!matches.length) return { matches: [], keepHead: false, segments: [], source }
+  const firstStart = matches[0].sourceCodeLocation.startOffset
+  const hasLeadingText = paras.some(
+    (p) => p.sourceCodeLocation.startOffset < firstStart && Source.text(p).trim(),
+  )
+  const hasLeadingImg = images.some(
+    (img) => img.sourceCodeLocation.startOffset < firstStart,
+  )
+  const keepHead = hasLeadingText || hasLeadingImg
+  const segments = []
+  if (keepHead) {
+    segments.push({
+      head: true,
+      title: c.title || '前言',
+      start: 0,
+      end: firstStart,
+      openNode: null,
+      closeNode: matches[0],
+    })
+  }
+  matches.forEach((m, i) => {
+    const nextM = matches[i + 1] || null
+    segments.push({
+      head: false,
+      title: Source.text(m).trim() || '新章节',
+      start: m.sourceCodeLocation.endOffset,
+      end: nextM ? nextM.sourceCodeLocation.startOffset : source.length,
+      openNode: m,
+      closeNode: nextM,
+    })
+  })
+  return { matches, keepHead, segments, source }
+}
+function applyRuleSplit(c, plan) {
+  const assets = c.pictures.slice()
+  return plan.segments.map((seg) => {
+    if (seg.head) {
+      const { close } = wrapperTagsFor(seg.closeNode)
+      const ch = Book.chapter(c.title)
+      ch.id = c.id
+      Source.update(
+        ch,
+        plan.source.slice(0, seg.end).replace(/\s+$/, '') + close,
+        assets,
+      )
+      return ch
+    }
+    const { reopen } = wrapperTagsFor(seg.openNode)
+    const { close } = wrapperTagsFor(seg.closeNode)
+    const body = plan.source
+      .slice(seg.start, seg.end)
+      .replace(/^(?:\r?\n)+/, '')
+      .replace(/\s+$/, '')
+    const ch = Book.chapter(seg.title)
+    Source.update(
+      ch,
+      '<h1>' + esc(seg.title) + '</h1>\n' + reopen + body + close,
+      assets,
+    )
+    return ch
+  })
+}
+actions.splitChapter = async () => {
+  if (!$('csspane').hidden) return status('请先返回正文源码再分章')
+  const c = chapter(),
+    editor = $('bodytext'),
+    { paras } = Source.inspect(c)
+  const curIdx = paras.length ? Source.rowAt(c, editor.selectionStart) : -1
+  const curPara = curIdx >= 0 ? paras[curIdx] : null
+  const selRaw =
+    editor.selectionStart < editor.selectionEnd
+      ? editor.value
+          .slice(editor.selectionStart, editor.selectionEnd)
+          .replace(/<[^>]+>/g, '')
+          .trim()
+      : ''
+  const paraText = curPara ? Source.text(curPara).trim() : ''
+  const looksLikeHeading = !!paraText && paraText.length <= 45
+  const defaultTitle =
+    selRaw && !selRaw.includes('\n') && selRaw.length <= 60
+      ? selRaw
+      : looksLikeHeading
+        ? paraText
+        : '新章节'
+  let defaultMode = 'cursor'
+  if (curIdx <= 0 && !selRaw && paras.length > 1) {
+    try {
+      if (planRuleSplit(c, book.rule).matches.length > 0) defaultMode = 'rule'
+    } catch {}
+  }
+  let rulePlan = null
+  const promise = modal(
+    '编辑区分章',
+    label(
+      '分章方式',
+      '<select id="split-mode">' +
+        '<option value="cursor"' +
+        (defaultMode === 'cursor' ? ' selected' : '') +
+        '>从当前光标段落拆为新章' +
+        (curPara ? '（第 ' + (curIdx + 1) + ' 段）' : '') +
+        '</option>' +
+        '<option value="rule"' +
+        (defaultMode === 'rule' ? ' selected' : '') +
+        '>对当前章按正则规则批量分章</option>' +
+        '</select>',
+    ) +
+      '<div id="split-cursor-fields">' +
+      label('新章标题', field('split-title', defaultTitle)) +
+      '<label><input type="checkbox" id="split-consume"' +
+      (looksLikeHeading ? ' checked' : '') +
+      '> 将当前段作为新章标题（拆分后移除原段落避免重复）</label>' +
+      '</div>' +
+      '<div id="split-rule-fields" hidden>' +
+      label('章节标题匹配规则', field('split-rule', book.rule)) +
+      '</div>' +
+      '<pre id="split-preview"></pre>' +
+      '<p>拆分会完整保留 HTML 标签与插图，且支持一步撤销（Ctrl / ⌘ + Z）。</p>',
+    '确认分章',
+  )
+  function refreshPreview() {
+    const mode = $('split-mode').value
+    const isRule = mode === 'rule'
+    $('split-cursor-fields').hidden = isRule
+    $('split-rule-fields').hidden = !isRule
+    if (!isRule) {
+      if (!curPara) {
+        $('split-preview').textContent = '当前章节暂无可拆分段落，可直接输入正文后再拆分。'
+        $('ok').disabled = true
+        return
+      }
+      const consume = $('split-consume').checked
+      const title = $('split-title').value.trim() || '新章节'
+      const beforeCount = curIdx
+      const afterStartIdx = consume ? curIdx + 1 : curIdx
+      const afterCount = Math.max(0, paras.length - afterStartIdx)
+      const firstLine = paras[afterStartIdx]
+        ? Source.text(paras[afterStartIdx]).trim().slice(0, 60)
+        : '（空正文）'
+      $('split-preview').textContent =
+        '原章「' +
+        c.title +
+        '」保留前 ' +
+        beforeCount +
+        ' 段\n新章「' +
+        title +
+        '」包含后 ' +
+        afterCount +
+        ' 段' +
+        (consume ? '（已将第 ' + (curIdx + 1) + ' 段转为章名）' : '（从第 ' + (curIdx + 1) + ' 段开始）') +
+        '\n\n新章首段预览：\n' +
+        firstLine
+      $('ok').disabled = false
+      return
+    }
+    try {
+      rulePlan = planRuleSplit(c, $('split-rule').value)
+      if (!rulePlan.segments.length) {
+        $('split-preview').textContent =
+          '当前章节正文中没有匹配到符合规则的段落。\n可调整匹配规则，或切换为「从当前光标段落拆为新章」手动拆分。'
+        $('ok').disabled = true
+        return
+      }
+      const titles = rulePlan.segments.map((s) => s.title)
+      $('split-preview').textContent =
+        '匹配到 ' +
+        rulePlan.matches.length +
+        ' 处章名，当前章将拆分为 ' +
+        rulePlan.segments.length +
+        ' 章：\n' +
+        titles
+          .slice(0, 12)
+          .map((t, i) => String(i + 1).padStart(2, '0') + '. ' + t)
+          .join('\n') +
+        (titles.length > 12 ? '\n… 其余 ' + (titles.length - 12) + ' 章' : '')
+      $('ok').disabled = false
+    } catch (e) {
+      rulePlan = null
+      $('split-preview').textContent = '规则语法错误：' + e.message
+      $('ok').disabled = true
+    }
+  }
+  $('split-mode').onchange = refreshPreview
+  $('split-title').oninput = refreshPreview
+  $('split-consume').onchange = refreshPreview
+  $('split-rule').oninput = refreshPreview
+  refreshPreview()
+  const ok = await promise
+  $('ok').disabled = false
+  if (!ok) return
+  if ($('split-mode').value === 'rule') {
+    if (!rulePlan?.segments.length) return
+    const created = applyRuleSplit(c, rulePlan)
+    book.chapters.splice(ci, 1, ...created)
+    book.rule = $('split-rule').value
+    selectChapter(ci)
+    change()
+    status('已将当前章拆分为 ' + created.length + ' 章')
+  } else {
+    const next = splitChapterAtPara(
+      c,
+      curPara,
+      $('split-title').value,
+      $('split-consume').checked,
+    )
+    book.chapters.splice(++ci, 0, next)
+    selectChapter(ci)
+    change()
+    status('已拆分为新章 · ' + next.title)
+  }
+}
 actions.chaptertools = async () => {
   if (
     !(await modal(
@@ -1170,31 +1461,8 @@ actions.chaptertools = async () => {
     if (!arr.length) arr.push(Book.chapter())
     ci = Math.min(ci, arr.length - 1)
   } else if (op === 'split') {
-    const source = Source.raw(c),
-      node = Source.inspect(c).paras[line],
-      at = node?.sourceCodeLocation.startOffset ?? source.length
-    const n = Book.chapter($('newtitle').value || '新章节'),
-      assets = c.pictures.slice()
-    let close = '',
-      reopen = ''
-    for (
-      let parent = node?.parentNode;
-      parent?.tagName;
-      parent = parent.parentNode
-    ) {
-      close += '</' + parent.tagName + '>'
-      reopen =
-        '<' +
-        parent.tagName +
-        parent.attrs
-          .filter((a) => a.name !== 'id')
-          .map((a) => ' ' + a.name + '="' + esc(a.value) + '"')
-          .join('') +
-        '>' +
-        reopen
-    }
-    Source.update(n, Book.heading(n) + '\n' + reopen + source.slice(at), assets)
-    Source.update(c, source.slice(0, at) + close)
+    const node = Source.inspect(c).paras[line]
+    const n = splitChapterAtPara(c, node, $('newtitle').value || '新章节', false)
     arr.splice(++ci, 0, n)
   } else if (op === 'merge') {
     if (!ci) throw Error('本章前面没有章节')
@@ -1686,6 +1954,16 @@ window.addEventListener('keydown', (e) => {
   ) {
     e.preventDefault()
     run(() => save(e.shiftKey))
+  }
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    e.shiftKey &&
+    e.key === 'Enter' &&
+    !$('modal').open &&
+    $('csspane').hidden
+  ) {
+    e.preventDefault()
+    run(actions.splitChapter)
   }
 })
 render()
