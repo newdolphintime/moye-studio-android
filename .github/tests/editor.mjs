@@ -57,7 +57,7 @@ try {
   await evaluate(`book.chapters = ['序章', '第3章 开始', '第一卷', '第七章 继续'].map(title => Book.chapter(title, '正文'))
     render()
     resetHistory()
-    run(actions.renumberChapters)`)
+    void run(actions.renumberChapters)`)
   await waitFor("!!$('chapter-number-start') && $('modal').open")
   await evaluate("$('ok').click()")
   await waitFor("$('mt').textContent.includes('确认重排') && $('modal').open")
