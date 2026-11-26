@@ -96,6 +96,20 @@ async function scan(dir, visit) {
     }
   }
 }
+const previewChecks = new Map()
+async function canPreview(p) {
+  try {
+    const stat = await f.stat(p)
+    const key = JSON.stringify([p, stat.size, stat.mtimeMs, stat.ctimeMs])
+    let task = previewChecks.get(key)
+    if (task) previewChecks.delete(key)
+    else task = nativeImage.createThumbnailFromPath(p, { width: 180, height: 180 })
+      .then(image => !image.isEmpty()).catch(() => false)
+    previewChecks.set(key, task)
+    if (previewChecks.size > 1024) previewChecks.delete(previewChecks.keys().next().value)
+    return await task
+  } catch { return false }
+}
 async function chooseProjectPath(title) {
   const { filePath } = await dialog.showSaveDialog(win, {
     defaultPath: (title || '作品') + '.moye',
@@ -135,6 +149,7 @@ async function activateProject(p, b) {
   fingerprints.clear()
   pendingFingerprints = new Map()
   thumbs.clear()
+  previewChecks.clear()
   scanId++
   grantBook(b)
   return b
@@ -289,14 +304,22 @@ const methods = {
     const current = ++scanId
     let batch = []
     if (!dir) return
+    const tasks = new Set()
     await scan(dir, async (p) => {
       if (current !== scanId) return false
-      batch.push(p)
-      if (batch.length === 256) {
-        win.webContents.send('batch', { token, paths: batch })
-        batch = []
-      }
+      const task = canPreview(p).then(valid => {
+        if (!valid || current !== scanId) return
+        batch.push(p)
+        if (batch.length >= 32) {
+          win.webContents.send('batch', { token, paths: batch })
+          batch = []
+        }
+      })
+      tasks.add(task)
+      task.finally(() => tasks.delete(task))
+      if (tasks.size >= 4) await Promise.race(tasks)
     })
+    await Promise.all(tasks)
     if (batch.length && current === scanId)
       win.webContents.send('batch', { token, paths: batch })
   },
@@ -323,6 +346,7 @@ const methods = {
         const j = crypto.randomInt(i + 1)
         ;[paths[i], paths[j]] = [paths[j], paths[i]]
         if (seen.has(paths[i])) continue
+        if (!(await canPreview(paths[i]))) continue
         let pic
         try {
           pic = await meta(paths[i])

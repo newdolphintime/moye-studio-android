@@ -67,7 +67,12 @@ function travelHistory(redo) {
   const from = redo ? redoStack : undoStack
   if (!from.length || busy) return
   const current = chapterSnapshot()
-  const state = from.pop()
+  const state = from.at(-1)
+  if (!protectedTextIntact(state.chapters)) {
+    status('文本保护已阻止撤销或重做删除原有文字的操作')
+    return
+  }
+  from.pop()
   ;(redo ? undoStack : redoStack).push(current)
   book.chapters = state.chapters.map(c => ({ ...c }))
   ci = state.ci
@@ -90,6 +95,16 @@ function scheduleDraft() {
 }
 function mark(v = true, input) {
   if (v) {
+    if (!protectedTextIntact(book.chapters)) {
+      book.chapters = priorChapters.chapters.map(c => ({ ...c }))
+      ci = Math.min(priorChapters.ci, book.chapters.length - 1)
+      const editor = $('bodytext'), position = editor.selectionStart, top = editor.scrollTop
+      render()
+      editor.setSelectionRange(position, position)
+      editor.scrollTop = top
+      status('文本保护已阻止删除或替换原有文字，可先关闭本章的文本保护')
+      return false
+    }
     rememberPictures()
     recordChapters(input)
     scheduleDraft()
@@ -99,6 +114,30 @@ function mark(v = true, input) {
   dirty = v
   studioAPI.dirty(v)
   $('dirty').textContent = v ? '已修改' : ''
+}
+function protectedCharacters(c) {
+  const root = Source.inspect(c).root
+  function collect(node) {
+    if (['script', 'style'].includes(node.tagName)) return ''
+    if (node.nodeName === '#text') return node.value.replace(/\s/gu, '')
+    return (node.childNodes || []).map(collect).join('')
+  }
+  return collect(root)
+}
+function protectedTextIntact(chapters) {
+  const byId = new Map(chapters.map(c => [c.id, c]))
+  for (const [id, original] of Object.entries(book.textProtection || {})) {
+    const c = byId.get(id)
+    if (!c) return false
+    const text = protectedCharacters(c)
+    const characters = Array.from(original)
+    let at = 0
+    for (const char of text) {
+      if (characters[at] === char) at++
+    }
+    if (at !== characters.length) return false
+  }
+  return true
 }
 function modal(title, html, ok = '确定', showCancel = true) {
   $('mt').textContent = title
@@ -233,6 +272,7 @@ function selectChapter(i, at = 0) {
   const c = chapter()
   if (c.source === undefined) Source.update(c, Source.raw(c))
   $('bodytext').value = Source.raw(c)
+  $('protect-text').checked = Object.hasOwn(book.textProtection || {}, c.id)
   $('bodytext').setSelectionRange(0, 0)
   $('bodytext').scrollTop = 0
   document.dispatchEvent(new Event('chapterselected'))
@@ -825,6 +865,10 @@ function insertPicturesAtCaret(offset, pictures, scrollTop, end = offset) {
   const candidate = { ...c }
   if (end > offset) Source.splice(candidate, offset, end, '')
   const { at, caret } = Source.atCaret(candidate, offset, pictures)
+  if (!protectedTextIntact(book.chapters.map(item => item === c ? candidate : item))) {
+    status('文本保护已阻止替换选中文字，请取消选区后插图')
+    return false
+  }
   Source.update(c, Source.raw(candidate), candidate.pictures)
   change()
   editor.focus({ preventScroll: true })
@@ -832,6 +876,7 @@ function insertPicturesAtCaret(offset, pictures, scrollTop, end = offset) {
   editor.scrollTop = scrollTop
   cursor()
   scrollPreviewTo(at)
+  return true
 }
 function selectedPictureIndex() {
   const editor = $('bodytext')
@@ -1499,6 +1544,13 @@ function styleMode(open) {
   }
 }
 actions.css = () => styleMode($('csspane').hidden)
+$('protect-text').onchange = () => {
+  book.textProtection ||= {}
+  if ($('protect-text').checked) book.textProtection[chapter().id] = protectedCharacters(chapter())
+  else delete book.textProtection[chapter().id]
+  mark()
+  status($('protect-text').checked ? '已保护本章原有文字，允许新增、空白调整及增删图片' : '已关闭本章文本保护')
+}
 const styleTemplateKey = 'moyeCssTemplates'
 function readStyleTemplates() {
   try {

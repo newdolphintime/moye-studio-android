@@ -27,8 +27,8 @@
         used.has(pic.hash)
       )
         return
-      insertPicturesAtCaret(anchor.start, [pic], editor.scrollTop, anchor.end)
-      status('已插入 · ' + base(pic.path))
+      if (insertPicturesAtCaret(anchor.start, [pic], editor.scrollTop, anchor.end))
+        status('已插入 · ' + base(pic.path))
     })
   }
   const rightClick = $('right-click-picture')
