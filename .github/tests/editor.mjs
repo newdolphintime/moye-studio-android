@@ -76,6 +76,21 @@ try {
     $('image-list-body').textContent.includes('已删除') &&
     excludedAssets().includes('/second.png')`))
   console.log('Packaged editor passed chapter renumbering and imported image status checks')
+  await evaluate(`book.chapters = [Book.chapter('One', '正文'), Book.chapter('Two', '另一章')]
+    render()
+    resetHistory()
+    $('protect-text').checked = true
+    $('protect-text').onchange()
+    document.querySelector('[data-a=indentBook]').click()`)
+  await waitFor("$('modal').open")
+  await evaluate("$('ok').click()")
+  await waitFor('!busy')
+  assert.ok(await evaluate("book.chapters.every(c => c.source.includes('<p>　　'))"))
+  await evaluate('travelHistory(false)')
+  assert.ok(await evaluate("book.chapters.every(c => !c.source.includes('<p>　　'))"))
+  await evaluate('travelHistory(true)')
+  assert.ok(await evaluate('book.chapters.every(c => Source.indentParagraphs({ ...c }) === 0)'))
+  console.log('Packaged editor passed protected full-book indentation, undo/redo and idempotence checks')
   console.log('Packaged editor passed undo, redo, replacement and missing-image checks')
 } finally {
   socket.close()

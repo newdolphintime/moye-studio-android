@@ -58,6 +58,23 @@ const Source = (() => {
     }
     return Math.max(0, lo - 1)
   }
+  function indentParagraphs(c) {
+    const operations = []
+    for (const node of inspect(c).paras) {
+      const value = text(node)
+      if (!value.trim()) continue
+      const leading = value.match(/^\s*/u)[0]
+      const spaces = (leading.match(/[ \u00a0\u3000]/gu) || []).length
+      if (spaces >= 2) continue
+      operations.push({ at: node.sourceCodeLocation.startTag.endOffset, insert: '\u3000'.repeat(2 - spaces) })
+    }
+    if (!operations.length) return 0
+    let source = raw(c)
+    for (const { at, insert } of operations.reverse())
+      source = source.slice(0, at) + insert + source.slice(at)
+    update(c, source)
+    return operations.length
+  }
   function update(c, source, extra = []) {
     const assets = new Map([...c.pictures, ...extra].map((p) => [p.path, p]))
     c.source = source
@@ -241,6 +258,7 @@ const Source = (() => {
       : '<section id="' + model.esc(anchor) + '">' + body + '</section>'
   }
   return {
+    indentParagraphs,
     raw,
     inspect,
     attr,

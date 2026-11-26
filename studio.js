@@ -959,6 +959,25 @@ async function resolveSourcePictures() {
   rebuildUsed()
 }
 const actions = {}
+actions.indentBook = async () => {
+  const revision = editRevision
+  let paragraphs = 0, chapters = 0
+  const updated = book.chapters.map(c => {
+    const candidate = { ...c }
+    const count = Source.indentParagraphs(candidate)
+    paragraphs += count
+    if (count) chapters++
+    return count ? candidate : c
+  })
+  if (!paragraphs) return note('无需调整', '所有文字段落已有两个空格，或全书没有可缩进的文字段落。')
+  if (!(await modal('全书段落缩进',
+    '<p>将为 ' + chapters + ' 章中的 ' + paragraphs + ' 个文字段落补齐两个全角空格。已缩进、纯图片和空段落会跳过，标签及图片路径保持原样。</p><p>整次操作可一步撤销。</p>', '应用到全书'))) return
+  if (revision !== editRevision) return status('工程已变化，请重新执行全书段落缩进')
+  book.chapters = updated
+  change()
+  chapterList()
+  status('已为全书 ' + paragraphs + ' 个段落补齐缩进')
+}
 actions.lastPicture = () => {
   const node = Source.inspect(chapter()).images.at(-1)
   if (!node) return status('当前章节没有图片标签')
