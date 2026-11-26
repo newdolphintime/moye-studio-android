@@ -1484,13 +1484,50 @@ actions.splitChapter = async () => {
     status('已拆分为新章 · ' + next.title)
   }
 }
+actions.renumberChapters = async () => {
+  const prefix = /^(\s*第\s*)([0-9０-９零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]+)(\s*章)/
+  if (!(await modal('按目录顺序重排章号',
+    label('起始章号', '<input id="chapter-number-start" type="number" min="1" step="1" value="1" />') +
+    '<p>依照当前目录顺序，对“第 N 章”连续编号。卷名、序章等标题保持原样。整次重排可一步撤销。</p>', '预览'))) return
+  const start = Number($('chapter-number-start').value)
+  if (!Number.isSafeInteger(start) || start < 1 || start + book.chapters.length > Number.MAX_SAFE_INTEGER)
+    throw Error('请输入有效的正整数起始章号')
+  let number = start
+  const changes = []
+  const chapters = book.chapters.map(c => {
+    if (!prefix.test(c.title)) return c
+    const title = c.title.replace(prefix, (_, before, digits, after) => before + number++ + after)
+    if (title === c.title) return c
+    const candidate = { ...c }
+    const node = Source.inspect(candidate).heading
+    if (node?.sourceCodeLocation.endTag)
+      Source.splice(candidate, node.sourceCodeLocation.startTag.endOffset,
+        node.sourceCodeLocation.endTag.startOffset, esc(title))
+    else {
+      Source.splice(candidate, 0, 0, '<h1>' + esc(title) + '</h1>\n')
+    }
+    changes.push(c.title + ' → ' + title)
+    return candidate
+  })
+  if (!changes.length) return note('无需重排', '当前章号已连续，或目录中没有“第 N 章”格式的标题。')
+  if (!protectedTextIntact(chapters))
+    return note('章名受到文本保护', '请先关闭需要重排章号的章节的文本保护，再执行重排。')
+  const revision = editRevision
+  if (!(await modal('确认重排 ' + changes.length + ' 个章号？',
+    '<pre>' + esc(changes.join('\n')) + '</pre>', '重排'))) return
+  if (revision !== editRevision) return status('章节内容已变化，请重新预览重排')
+  book.chapters = chapters
+  selectChapter(ci)
+  change()
+  status('已按目录顺序重排 ' + changes.length + ' 个章号')
+}
 actions.chaptertools = async () => {
   if (
     !(await modal(
       '章节操作',
       label(
         '当前章节 · ' + esc(chapter().title),
-        '<select id="op"><option value="new">在本章后新建章节</option><option value="split">从当前段落起拆为新章</option><option value="merge">并入上一章</option><option value="up">上移一章</option><option value="down">下移一章</option><option value="delete">删除本章</option></select>',
+        '<select id="op"><option value="new">在本章后新建章节</option><option value="split">从当前段落起拆为新章</option><option value="merge">并入上一章</option><option value="up">上移一章</option><option value="down">下移一章</option><option value="delete">删除本章</option><option value="renumber">按目录顺序重排章号</option></select>',
       ) + label('新章名称', field('newtitle', '新章节')),
     ))
   )
@@ -1498,6 +1535,7 @@ actions.chaptertools = async () => {
   const c = chapter(),
     arr = book.chapters,
     op = $('op').value
+  if (op === 'renumber') return actions.renumberChapters()
   if (op === 'new') {
     arr.splice(++ci, 0, Book.chapter($('newtitle').value.trim() || '新章节'))
   } else if (op === 'delete') {

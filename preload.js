@@ -12,6 +12,8 @@ for (const k of [
   'save',
   'importText',
   'importTerms',
+  'exportPictureList',
+  'importPictureList',
   'exportText',
   'folder',
   'css',

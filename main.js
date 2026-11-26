@@ -155,6 +155,42 @@ async function activateProject(p, b) {
   return b
 }
 const methods = {
+  async exportPictureList(data) {
+    const { filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: '图片使用列表.json',
+      filters: [{ name: '图片使用列表', extensions: ['json'] }],
+    })
+    if (!filePath) return
+    const temp = filePath + '.' + crypto.randomUUID() + '.tmp'
+    try {
+      await f.writeFile(temp, JSON.stringify(data, null, 2), 'utf8')
+      await f.rename(temp, filePath)
+    } finally { await f.rm(temp, { force: true }) }
+    return filePath
+  },
+  async importPictureList() {
+    const file = await choose([{ name: '图片使用列表', extensions: ['json'] }])
+    if (!file) return
+    const data = JSON.parse((await f.readFile(file, 'utf8')).replace(/^\uFEFF/, ''))
+    if (data.format !== 'moye-picture-list' || data.version !== 1 || !Array.isArray(data.records))
+      throw Error('请选择由墨页导出的图片使用列表')
+    return data.records.map(entry => {
+      const pic = entry?.pic
+      if (!pic || typeof pic.path !== 'string' || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(pic.path) ||
+          !['inserted', 'deleted'].includes(entry.status))
+        throw Error('图片列表含有无效路径或状态，未导入任何记录')
+      if (pic.hash !== undefined && pic.hash !== null &&
+          (typeof pic.hash !== 'string' || !/^(?:[a-f\d]{64}|path:.*)$/i.test(pic.hash)))
+        throw Error('图片列表的去重信息无效')
+      allowed.add(pic.path)
+      return {
+        title: typeof entry.title === 'string' ? entry.title : '导入记录',
+        status: entry.status, imported: true,
+        pic: { path: pic.path, hash: pic.hash,
+          line: Number.isInteger(pic.line) && pic.line >= 0 ? pic.line : 0 },
+      }
+    })
+  },
   async unsavedChoice() {
     const result = await dialog.showMessageBox(win, {
       type: 'question', message: '当前工程有未保存的修改',

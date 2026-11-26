@@ -54,6 +54,28 @@ try {
     cover:'/missing-cover.png', chapters:[{text:'', pictures:[{path:'/missing-page.png'}]}]
   }, false)`)
   assert.deepEqual(estimate.missing, ['/missing-cover.png', '/missing-page.png'])
+  await evaluate(`book.chapters = ['序章', '第3章 开始', '第一卷', '第七章 继续'].map(title => Book.chapter(title, '正文'))
+    render()
+    resetHistory()
+    run(actions.renumberChapters)`)
+  await waitFor("!!$('chapter-number-start') && $('modal').open")
+  await evaluate("$('ok').click()")
+  await waitFor("$('mt').textContent.includes('确认重排') && $('modal').open")
+  await evaluate("$('ok').click()")
+  await waitFor('!busy')
+  assert.deepEqual(await evaluate('book.chapters.map(c => c.title)'),
+    ['序章', '第1章 开始', '第一卷', '第2章 继续'])
+  await evaluate('travelHistory(false)')
+  assert.equal(await evaluate('book.chapters[3].title'), '第七章 继续')
+  await evaluate(`book.pictureHistory = [
+    {title:'外部工程', imported:true, status:'inserted', pic:{path:'/first.png',line:0}},
+    {title:'外部工程', imported:true, status:'deleted', pic:{path:'/second.png',line:0}}
+  ]
+  actions.bookpics()`)
+  assert.ok(await evaluate(`$('image-list-body').textContent.includes('已插入（导入记录）') &&
+    $('image-list-body').textContent.includes('已删除') &&
+    excludedAssets().includes('/second.png')`))
+  console.log('Packaged editor passed chapter renumbering and imported image status checks')
   console.log('Packaged editor passed undo, redo, replacement and missing-image checks')
 } finally {
   socket.close()
