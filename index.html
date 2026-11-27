@@ -206,6 +206,7 @@
 
           <div id="source-pane">
             <div id="term-rail" aria-label="字词命中位置" hidden></div>
+            <div id="image-rail" aria-label="插图随机换图" hidden></div>
             <div id="source-highlight" aria-hidden="true" hidden></div>
             <textarea
               id="bodytext"
@@ -296,11 +297,15 @@
       <div class="splitter" id="library-splitter" data-resize="library" role="separator" aria-orientation="vertical" title="拖动调整素材栏宽度（双击重置）"></div>
 
       <aside class="library" id="library-panel">
-        <div class="bar">
+        <div class="bar library-bar">
           <h2>
             <span class="sec-idx" aria-hidden="true">04</span>
-            <span>图片素材库</span>
+            <span class="lib-title">图片素材库</span>
             <span id="gallery-count" class="badge" hidden></span>
+            <span id="gallery-stats" class="gallery-stats" hidden>
+              <span id="gallery-inserted" class="badge badge-inserted" title="当前素材目录已插入图片数"></span>
+              <span id="gallery-deleted" class="badge badge-deleted" title="当前素材目录已删除图片数"></span>
+            </span>
           </h2>
           <button data-a="dirs" title="管理素材目录优先级、启用状态或重新定位">管理</button>
         </div>

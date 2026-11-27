@@ -44,6 +44,173 @@
       start: editor.selectionStart, end: editor.selectionEnd,
     })
   })
+  const imageRail = $('image-rail')
+  const imageMirror = document.createElement('div')
+  imageMirror.id = 'image-measure'
+  imageMirror.setAttribute('aria-hidden', 'true')
+  document.body.append(imageMirror)
+  const diceSvg =
+    '<svg class="ic dice-ic" viewBox="0 0 16 16" aria-hidden="true">' +
+    '<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6"/>' +
+    '<circle cx="5.5" cy="5.5" r="0.95" fill="currentColor" stroke="none"/>' +
+    '<circle cx="10.5" cy="5.5" r="0.95" fill="currentColor" stroke="none"/>' +
+    '<circle cx="8" cy="8" r="0.95" fill="currentColor" stroke="none"/>' +
+    '<circle cx="5.5" cy="10.5" r="0.95" fill="currentColor" stroke="none"/>' +
+    '<circle cx="10.5" cy="10.5" r="0.95" fill="currentColor" stroke="none"/>' +
+    '</svg>'
+  let imageMarkers = [],
+    imageLayoutKey = '',
+    imageRailFrame = 0
+
+  function rerollPicture(imgIndex, expectedSrc) {
+    return run(async () => {
+      const directory = book.dirs[dirIndex]
+      if (!directory) {
+        await note('请选择素材目录', '请先在图片素材库中添加并选择文件夹。')
+        return
+      }
+      const c = chapter(),
+        beforeSource = Source.raw(c),
+        scrollTop = editor.scrollTop
+      const images = Source.inspect(c).images
+      let targetIdx = imgIndex
+      if (!images[targetIdx] || Source.attr(images[targetIdx], 'src') !== expectedSrc) {
+        targetIdx = images.findIndex((n) => Source.attr(n, 'src') === expectedSrc)
+      }
+      if (targetIdx < 0) return
+      await resolveSourcePictures()
+      const [pic] = await studioAPI.plan([directory.path], excludedAssets(), 1)
+      if (!pic) {
+        await note(
+          '没有可替换的随机图片',
+          '当前素材目录中没有未使用的可读图片，原图片已保留。请切换素材目录或添加新的图片。',
+        )
+        return
+      }
+      if (
+        chapter() !== c ||
+        Source.raw(c) !== beforeSource ||
+        directory !== book.dirs[dirIndex] ||
+        used.has(pic.hash)
+      )
+        return
+      rememberPictures()
+      const node = Source.inspect(c).images[targetIdx]
+      if (!node) return
+      const range = Source.picRange(node)
+      const parent = node.parentNode
+      let replacement
+      if (range === parent?.sourceCodeLocation && parent.tagName === 'figure') {
+        replacement = Book.figure(pic, pic.path)
+      } else if (range === parent?.sourceCodeLocation && parent.tagName === 'p') {
+        replacement = '<p>' + Book.imageTag(pic, pic.path) + '</p>'
+      } else {
+        replacement = Book.imageTag(pic, pic.path)
+      }
+      Source.splice(c, range.startOffset, range.endOffset, replacement, [pic])
+      editor.setRangeText(replacement, range.startOffset, range.endOffset, 'end')
+      change()
+      editor.scrollTop = scrollTop
+      cursor()
+      scrollPreviewTo(range.startOffset)
+      status('已随机换图 · ' + base(expectedSrc) + ' → ' + base(pic.path))
+    })
+  }
+
+  function positionImageMarkers() {
+    if (!imageRail || imageRail.hidden) return
+    const termRail = $('term-rail')
+    const termTops = []
+    if (termRail && !termRail.hidden) {
+      for (const el of termRail.children) {
+        if (!el.hidden) termTops.push(parseFloat(el.style.top) || 0)
+      }
+    }
+    for (const { button, y } of imageMarkers) {
+      const top = y - editor.scrollTop
+      const out = top < -4 || top > editor.clientHeight - 16
+      button.hidden = out
+      if (out) continue
+      button.style.top = top + 'px'
+      const collides = termTops.some((ty) => Math.abs(ty - top) < 20)
+      button.classList.toggle('shifted', collides)
+    }
+  }
+
+  function drawImageRail() {
+    imageRailFrame = 0
+    if (!imageRail) return
+    const c = chapter()
+    const { images } = Source.inspect(c)
+    imageRail.hidden = editor.hidden || !images.length
+    if (imageRail.hidden) {
+      if (imageMarkers.length) {
+        imageRail.replaceChildren()
+        imageMarkers = []
+        imageLayoutKey = ''
+      }
+      return
+    }
+    const css = getComputedStyle(editor)
+    const key = [editor.value, editor.clientWidth, css.font, images.length].join('|')
+    if (key !== imageLayoutKey) {
+      imageLayoutKey = key
+      Object.assign(imageMirror.style, {
+        width: editor.clientWidth + 'px',
+        padding: css.padding,
+        font: css.font,
+        lineHeight: css.lineHeight,
+        letterSpacing: css.letterSpacing,
+        tabSize: css.tabSize,
+      })
+      imageMirror.textContent = editor.value + '\n'
+      imageRail.replaceChildren()
+      imageMarkers = []
+      const textNode = imageMirror.firstChild
+      const origin = imageMirror.getBoundingClientRect().top
+      const len = editor.value.length
+      images.forEach((node, idx) => {
+        const loc = Source.picRange(node)
+        const at = Math.max(0, Math.min(len, loc.startOffset))
+        const range = document.createRange()
+        range.setStart(textNode, at)
+        range.setEnd(textNode, Math.min(len + 1, at + 1))
+        const rect = range.getClientRects()[0]
+        if (!rect) return
+        const src = Source.attr(node, 'src') || ''
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'dice-marker'
+        button.dataset.imageIndex = String(idx)
+        button.dataset.src = src
+        button.innerHTML = diceSvg
+        button.title = '随机换图（移除 ' + base(src) + ' 并从当前素材目录重新随机插入）'
+        button.setAttribute('aria-label', button.title)
+        button.onclick = (event) => {
+          event.stopPropagation()
+          rerollPicture(idx, src)
+        }
+        imageMarkers.push({ button, y: rect.top - origin })
+        imageRail.append(button)
+      })
+    }
+    positionImageMarkers()
+  }
+
+  function scheduleImageRail() {
+    if (!imageRailFrame) imageRailFrame = requestAnimationFrame(drawImageRail)
+  }
+  editor.addEventListener('scroll', positionImageMarkers)
+  editor.addEventListener('input', scheduleImageRail)
+  document.addEventListener('chapterselected', () => queueMicrotask(scheduleImageRail))
+  document.addEventListener('editorresize', () => {
+    imageLayoutKey = ''
+    scheduleImageRail()
+  })
+  new ResizeObserver(() => {
+    imageLayoutKey = ''
+    scheduleImageRail()
+  }).observe(editor)
   let folded = false,
     lastList = '',
     listedBook
@@ -180,6 +347,8 @@
   }
   let refresh
   document.addEventListener('bookchange', () => {
+    updateGalleryChrome()
+    queueMicrotask(scheduleImageRail)
     if (listedBook !== book) drawList(true)
     else if (!refresh) refresh = requestAnimationFrame(() => {
       refresh = 0
@@ -187,4 +356,5 @@
     })
   })
   drawList()
+  scheduleImageRail()
 })()

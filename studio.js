@@ -199,6 +199,7 @@ function rebuildUsed() {
     c.pictures.forEach((p) => used.set(p.hash, { c: i, p })),
   )
   syncChapterMeta()
+  updateGalleryChrome()
 }
 function applyChapterFilter() {
   const kw = ($('chapfilter')?.value || '').trim().toLowerCase()
@@ -598,6 +599,33 @@ $('bodytext').oninput = () => {
     paintGallery()
   }, 100)
 }
+function normalizeDir(p) {
+  return String(p || '').replace(/[\\/]+$/, '')
+}
+function parentDir(p) {
+  const s = String(p || '')
+  const idx = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'))
+  return idx > 0 ? s.slice(0, idx) : idx === 0 ? s.slice(0, 1) : ''
+}
+function currentDirPictureStats() {
+  const dir = normalizeDir(book.dirs[dirIndex]?.path)
+  if (!dir) return null
+  const inserted = new Set()
+  const deleted = new Set()
+  for (const c of book.chapters) {
+    for (const pic of c.pictures) {
+      if (normalizeDir(parentDir(pic.path)) === dir) inserted.add(pic.path)
+    }
+  }
+  for (const entry of book.pictureHistory || []) {
+    const p = entry?.pic?.path
+    if (!p || normalizeDir(parentDir(p)) !== dir) continue
+    if (inserted.has(p)) continue
+    if (entry.imported && entry.status === 'inserted') inserted.add(p)
+    else deleted.add(p)
+  }
+  return { inserted: inserted.size, deleted: deleted.size }
+}
 function updateGalleryChrome() {
   const empty = $('gallery-empty')
   if (empty) empty.hidden = book.dirs.length > 0
@@ -605,6 +633,23 @@ function updateGalleryChrome() {
   if (badge) {
     badge.hidden = !paths.length
     badge.textContent = paths.length
+  }
+  const statsWrap = $('gallery-stats')
+  if (statsWrap) {
+    const stats = currentDirPictureStats()
+    statsWrap.hidden = !stats
+    if (stats) {
+      const ins = $('gallery-inserted')
+      const del = $('gallery-deleted')
+      if (ins) {
+        ins.textContent = '插 ' + stats.inserted
+        ins.title = '当前素材目录已插入 ' + stats.inserted + ' 张图片'
+      }
+      if (del) {
+        del.textContent = '删 ' + stats.deleted
+        del.title = '当前素材目录已删除 ' + stats.deleted + ' 张图片'
+      }
+    }
   }
 }
 function directories() {
@@ -1655,6 +1700,7 @@ function styleMode(open) {
     $('stylesheet').value = book.css
     $('stylesheet').focus()
   }
+  document.dispatchEvent(new Event('editorresize'))
 }
 actions.css = () => styleMode($('csspane').hidden)
 $('protect-text').onchange = () => {

@@ -833,6 +833,7 @@ main > aside {
   max-width: 420px;
   flex: 0 1 auto;
   background: var(--page);
+  container-type: inline-size;
 }
 
 /* Architectural Dashed Vertical Splitters */
@@ -1435,6 +1436,35 @@ h2 {
   background: transparent;
 }
 
+.gallery-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.badge-inserted {
+  background: var(--green-tint);
+  color: var(--green);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--green) 28%, transparent);
+}
+
+.badge-deleted {
+  background: var(--red-tint);
+  color: var(--red);
+  box-shadow: 0 0 0 1px var(--red-border);
+}
+
+.library-bar h2 {
+  min-width: 0;
+  gap: 5px;
+}
+
+.library-bar .lib-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Term Rail (Peach Flower Markers) */
 #source-pane > #term-rail {
   left: auto;
@@ -1443,6 +1473,67 @@ h2 {
   z-index: 3;
   pointer-events: none;
   overflow: hidden;
+}
+
+/* Image Rail (Per-image Dice Reroll Buttons) */
+#source-pane > #image-rail {
+  left: auto;
+  right: 12px;
+  width: 50px;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dice-marker {
+  position: absolute;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+  pointer-events: auto;
+  box-shadow: var(--shadow-btn);
+  transition:
+    background-color 0.14s var(--ease-out),
+    color 0.14s var(--ease-out),
+    box-shadow 0.14s var(--ease-out),
+    transform 0.16s var(--ease-out);
+}
+
+.dice-marker.shifted {
+  right: 25px;
+}
+
+.dice-marker .dice-ic {
+  width: 13px;
+  height: 13px;
+}
+
+.dice-marker:hover:not(:disabled) {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-ring), var(--shadow-btn);
+  transform: scale(1.08);
+}
+
+.dice-marker:active:not(:disabled) {
+  transform: scale(0.92) rotate(22deg);
+}
+
+#image-measure {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  height: auto;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border: 0;
+  margin: 0;
 }
 
 .term-marker {
@@ -2431,6 +2522,25 @@ pre {
   }
   .preview-bar .sec-idx {
     display: none;
+  }
+}
+
+@container (max-width: 340px) {
+  .library-bar {
+    padding: 0 10px;
+    gap: 5px;
+  }
+  .library-bar .sec-idx {
+    display: none;
+  }
+  .library-bar .badge {
+    min-width: 18px;
+    height: 17px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+  .library-bar button {
+    padding: 0 7px;
   }
 }
 
