@@ -1,4 +1,10 @@
 'use strict'
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on?.('error', (err) => {
+    if (err && (err.code === 'EIO' || err.code === 'EPIPE')) return
+    throw err
+  })
+}
 const {
   app,
   BrowserWindow,
@@ -28,6 +34,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 let win,
   modified = false,
+  closing = false,
   projectPath = '',
   importPath = '',
   busy = false,
@@ -204,10 +211,14 @@ const methods = {
     discardDrafts = true
     try {
       await clearDraft()
-      win.destroy()
+      closing = true
+      setImmediate(() => {
+        if (win && !win.isDestroyed()) win.destroy()
+      })
       return true
     } catch (e) {
       discardDrafts = false
+      closing = false
       throw e
     }
   },
@@ -519,6 +530,16 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.loadFile('index.html')
   win.on('close', (e) => {
+    if (
+      closing ||
+      !win ||
+      win.isDestroyed() ||
+      win.webContents.isDestroyed() ||
+      win.webContents.isCrashed() ||
+      win.webContents.isLoading()
+    ) {
+      return
+    }
     e.preventDefault()
     if (!busy) win.webContents.send('closeRequested')
   })
