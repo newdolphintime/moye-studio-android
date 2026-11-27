@@ -1124,6 +1124,58 @@ h2 {
   margin-left: 2px;
 }
 
+#chaplist button.is-volume {
+  margin-top: 8px;
+  margin-bottom: 3px;
+  padding: 7px 10px;
+  background: var(--field);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-hairline);
+}
+
+#chaplist button.is-volume:first-child {
+  margin-top: 2px;
+}
+
+#chaplist button.is-volume:hover {
+  background: var(--hover);
+  box-shadow: var(--shadow-hairline);
+}
+
+#chaplist button.is-volume.current {
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+#chaplist button.in-volume {
+  padding-left: 18px;
+}
+
+.chap-idx.vol-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.op-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
 /* Sidebar Bottom Action Stacks */
 .stack {
   display: grid;

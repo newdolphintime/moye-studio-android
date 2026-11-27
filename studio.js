@@ -50,7 +50,7 @@ function recordChapters(input) {
   const changed = next.chapters.length !== priorChapters.chapters.length ||
     next.chapters.some((c, i) => {
       const old = priorChapters.chapters[i]
-      return old.id !== c.id || old.source !== c.source || old.title !== c.title || old.text !== c.text
+      return old.id !== c.id || old.kind !== c.kind || old.source !== c.source || old.title !== c.title || old.text !== c.text
     })
   if (!changed) return
   const now = Date.now()
@@ -212,12 +212,27 @@ function applyChapterFilter() {
 function syncChapterMeta() {
   const list = $('chaplist')
   if (!list || list.children.length !== book.chapters.length) return
+  const normalCount = book.chapters.filter((c) => !Book.isVolume(c)).length
+  const pad = String(Math.max(1, normalCount)).length
+  let inVolume = false,
+    chapSeq = 0
   book.chapters.forEach((c, i) => {
     const btn = list.children[i]
-    const title = c.title || '未命名章节'
+    const isVol = Book.isVolume(c)
+    if (isVol) inVolume = true
+    else chapSeq++
+    const title = c.title || (isVol ? '未命名卷' : '未命名章节')
+    const idxEl = btn.querySelector('.chap-idx')
+    if (idxEl) {
+      idxEl.classList.toggle('vol-tag', isVol)
+      const idxText = isVol ? '卷' : String(chapSeq).padStart(Math.max(2, pad), '0')
+      if (idxEl.textContent !== idxText) idxEl.textContent = idxText
+    }
     const nameEl = btn.querySelector('.chap-name')
     if (nameEl && nameEl.textContent !== title) nameEl.textContent = title
     btn.classList.toggle('current', i === ci)
+    btn.classList.toggle('is-volume', isVol)
+    btn.classList.toggle('in-volume', !isVol && inVolume)
     const count = c.pictures.length
     let badge = btn.querySelector('.chap-pic-badge')
     if (count > 0) {
@@ -238,15 +253,21 @@ function syncChapterMeta() {
 function chapterList() {
   const list = $('chaplist')
   list.replaceChildren()
-  const pad = String(book.chapters.length).length
+  const normalCount = book.chapters.filter((c) => !Book.isVolume(c)).length
+  const pad = String(Math.max(1, normalCount)).length
+  let inVolume = false,
+    chapSeq = 0
   book.chapters.forEach((c, i) => {
+    const isVol = Book.isVolume(c)
+    if (isVol) inVolume = true
+    else chapSeq++
     const btn = document.createElement('button')
     const idx = document.createElement('span')
-    idx.className = 'chap-idx'
-    idx.textContent = String(i + 1).padStart(Math.max(2, pad), '0')
+    idx.className = isVol ? 'chap-idx vol-tag' : 'chap-idx'
+    idx.textContent = isVol ? '卷' : String(chapSeq).padStart(Math.max(2, pad), '0')
     const name = document.createElement('span')
     name.className = 'chap-name'
-    name.textContent = c.title || '未命名章节'
+    name.textContent = c.title || (isVol ? '未命名卷' : '未命名章节')
     btn.append(idx, name)
     if (c.pictures.length) {
       const picBadge = document.createElement('span')
@@ -254,8 +275,10 @@ function chapterList() {
       picBadge.textContent = c.pictures.length + '图'
       btn.append(picBadge)
     }
-    btn.title = c.title || '未命名章节'
-    btn.className = i === ci ? 'current' : ''
+    btn.title = c.title || (isVol ? '未命名卷' : '未命名章节')
+    btn.className =
+      (i === ci ? 'current' : '') +
+      (isVol ? ' is-volume' : inVolume ? ' in-volume' : '')
     btn.onclick = () => {
       selectChapter(i)
     }
@@ -1615,7 +1638,7 @@ actions.renumberChapters = async () => {
   let number = start
   const changes = []
   const chapters = book.chapters.map(c => {
-    if (!prefix.test(c.title)) return c
+    if (Book.isVolume(c) || !prefix.test(c.title)) return c
     const title = c.title.replace(prefix, (_, before, digits, after) => before + number++ + after)
     if (title === c.title) return c
     const candidate = { ...c }
@@ -1642,31 +1665,118 @@ actions.renumberChapters = async () => {
   status('已按目录顺序重排 ' + changes.length + ' 个章号')
 }
 actions.chaptertools = async () => {
-  if (
-    !(await modal(
-      '章节操作',
-      label(
-        '当前章节 · ' + esc(chapter().title),
-        '<select id="op"><option value="new">在本章后新建章节</option><option value="split">从当前段落起拆为新章</option><option value="merge">并入上一章</option><option value="up">上移一章</option><option value="down">下移一章</option><option value="delete">删除本章</option><option value="renumber">按目录顺序重排章号</option></select>',
-      ) + label('新章名称', field('newtitle', '新章节')),
-    ))
+  const cur = chapter()
+  const curIsVol = Book.isVolume(cur)
+  const nextVolName = Book.volumeTitle(
+    book.chapters.filter(Book.isVolume).length + 1,
   )
-    return
+  const promise = modal(
+    '章节操作',
+    label(
+      (curIsVol ? '当前卷 · ' : '当前章节 · ') + esc(cur.title),
+      '<select id="op">' +
+        '<option value="new">在本章后新建章节</option>' +
+        '<option value="newVolumeBefore">在当前位置前新增卷</option>' +
+        '<option value="newVolumeAfter">在当前位置后新增卷</option>' +
+        '<option value="toggleVolume">' +
+        (curIsVol ? '将当前卷转为普通章节' : '将当前章设为卷') +
+        '</option>' +
+        '<option value="split">从当前段落起拆为新章</option>' +
+        '<option value="merge">并入上一章</option>' +
+        '<option value="up">上移一项</option>' +
+        '<option value="down">下移一项</option>' +
+        '<option value="delete">' +
+        (curIsVol ? '删除当前卷' : '删除本章') +
+        '</option>' +
+        '<option value="renumber">按目录顺序重排章号</option>' +
+        '</select>',
+    ) +
+      '<div id="op-title-wrap"><label><span id="op-title-label">新章名称</span>' +
+      field('newtitle', '新章节') +
+      '</label></div>' +
+      '<p id="op-hint" class="op-hint"></p>',
+  )
+  const opEl = $('op'),
+    titleWrap = $('op-title-wrap'),
+    titleLabel = $('op-title-label'),
+    titleInput = $('newtitle'),
+    hintEl = $('op-hint')
+  let lastAutoTitle = '新章节'
+  function syncOpForm() {
+    const v = opEl.value
+    const isVolOp = v === 'newVolumeBefore' || v === 'newVolumeAfter'
+    const needsTitle = isVolOp || v === 'new' || v === 'split'
+    titleWrap.hidden = !needsTitle
+    if (isVolOp) {
+      titleLabel.textContent = '卷名称'
+      if (!titleInput.value.trim() || titleInput.value === lastAutoTitle) {
+        titleInput.value = nextVolName
+        lastAutoTitle = nextVolName
+      }
+      hintEl.textContent =
+        '新增的卷将作为分卷扉页插入目录；导出 EPUB 时，该卷之后的章节会自动归入卷下二级目录。'
+    } else if (needsTitle) {
+      titleLabel.textContent = '新章名称'
+      if (!titleInput.value.trim() || titleInput.value === lastAutoTitle) {
+        titleInput.value = '新章节'
+        lastAutoTitle = '新章节'
+      }
+      hintEl.textContent = ''
+    } else if (v === 'toggleVolume') {
+      hintEl.textContent = curIsVol
+        ? '转为普通章节后，将不再作为分卷层级节点。'
+        : '设为卷后，该项会在目录中以卷标高亮，导出 EPUB 时后续章节将归入该卷下。'
+    } else {
+      hintEl.textContent = ''
+    }
+  }
+  opEl.onchange = syncOpForm
+  syncOpForm()
+  if (!(await promise)) return
   const c = chapter(),
     arr = book.chapters,
-    op = $('op').value
+    op = opEl.value
   if (op === 'renumber') return actions.renumberChapters()
+  let notice = ''
   if (op === 'new') {
-    arr.splice(++ci, 0, Book.chapter($('newtitle').value.trim() || '新章节'))
+    const created = Book.chapter(titleInput.value.trim() || '新章节')
+    arr.splice(++ci, 0, created)
+    notice = '已新建章节 · ' + created.title
+  } else if (op === 'newVolumeBefore') {
+    const created = Book.volume(titleInput.value.trim() || nextVolName)
+    arr.splice(ci, 0, created)
+    notice = '已新增卷 · ' + created.title
+  } else if (op === 'newVolumeAfter') {
+    const created = Book.volume(titleInput.value.trim() || nextVolName)
+    arr.splice(++ci, 0, created)
+    notice = '已新增卷 · ' + created.title
+  } else if (op === 'toggleVolume') {
+    if (Book.isVolume(c)) {
+      delete c.kind
+      notice = '已转为普通章节 · ' + c.title
+    } else {
+      c.kind = 'volume'
+      notice = '已设为卷 · ' + c.title
+    }
   } else if (op === 'delete') {
-    if (!(await modal('删除「' + c.title + '」？', '<p>可用撤销恢复本章及其插图。</p>', '删除本章'))) return
+    const what = Book.isVolume(c) ? '卷' : '章'
+    if (
+      !(await modal(
+        '删除「' + c.title + '」？',
+        '<p>可用撤销恢复本' + what + '及其插图。</p>',
+        '删除本' + what,
+      ))
+    )
+      return
     arr.splice(ci, 1)
     if (!arr.length) arr.push(Book.chapter())
     ci = Math.min(ci, arr.length - 1)
+    notice = '已删除 · ' + c.title
   } else if (op === 'split') {
     const node = Source.inspect(c).paras[line]
-    const n = splitChapterAtPara(c, node, $('newtitle').value || '新章节', false)
+    const n = splitChapterAtPara(c, node, titleInput.value || '新章节', false)
     arr.splice(++ci, 0, n)
+    notice = '已拆分为新章 · ' + n.title
   } else if (op === 'merge') {
     if (!ci) throw Error('本章前面没有章节')
     const prev = arr[ci - 1]
@@ -1680,6 +1790,7 @@ actions.chaptertools = async () => {
       c.pictures,
     )
     arr.splice(ci--, 1)
+    notice = '已并入 · ' + prev.title
   } else {
     const j = ci + (op === 'up' ? -1 : 1)
     if (j < 0 || j >= arr.length) return
@@ -1688,6 +1799,7 @@ actions.chaptertools = async () => {
   }
   selectChapter(ci)
   change()
+  if (notice) status(notice)
 }
 function styleMode(open) {
   $('csspane').hidden = !open

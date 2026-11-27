@@ -126,6 +126,7 @@ async function exportBook(book, target, compress, report) {
       spine.push('coverpage')
     }
     const groups = book.split ? book.chapters.map((c) => [c]) : [book.chapters]
+    const tocEntries = []
     let idx = 0
     for (const group of groups) {
       const id = 'sec' + ++idx,
@@ -146,15 +147,39 @@ async function exportBook(book, target, compress, report) {
       item(id, href, 'application/xhtml+xml')
       spine.push(id)
       for (const c of group)
-        nav.push(
-          '<li><a href="../' +
+        tocEntries.push({
+          isVolume: Book.isVolume(c),
+          link:
+            '<a href="../' +
             href +
             '#c-' +
             e(c.id) +
             '">' +
             e(c.title) +
-            '</a></li>',
-        )
+            '</a>',
+        })
+    }
+    const tocNodes = []
+    let currentVolume = null
+    for (const entry of tocEntries) {
+      if (entry.isVolume) {
+        currentVolume = { link: entry.link, children: [] }
+        tocNodes.push(currentVolume)
+      } else if (currentVolume) {
+        currentVolume.children.push('<li>' + entry.link + '</li>')
+      } else {
+        tocNodes.push({ link: entry.link, children: [] })
+      }
+    }
+    for (const node of tocNodes) {
+      nav.push(
+        '<li>' +
+          node.link +
+          (node.children.length
+            ? '<ol>' + node.children.join('') + '</ol>'
+            : '') +
+          '</li>',
+      )
     }
     add(
       'EPUB/text/nav.xhtml',

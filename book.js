@@ -11,6 +11,26 @@ const Book = (() => {
     text,
     pictures: [],
   })
+  const volume = (title = '第一卷', text = '') => ({
+    ...chapter(title, text),
+    kind: 'volume',
+  })
+  const isVolume = (c) => c?.kind === 'volume'
+  function volumeTitle(n = 1) {
+    const num = Math.max(1, Math.floor(Number(n) || 1))
+    const digits = '零一二三四五六七八九'
+    if (num < 10) return '第' + digits[num] + '卷'
+    if (num < 20) return '第十' + (num % 10 ? digits[num % 10] : '') + '卷'
+    if (num < 100)
+      return (
+        '第' +
+        digits[Math.floor(num / 10)] +
+        '十' +
+        (num % 10 ? digits[num % 10] : '') +
+        '卷'
+      )
+    return '第' + num + '卷'
+  }
   const create = () => ({
     version: 1,
     id: id(),
@@ -187,6 +207,9 @@ const Book = (() => {
     pattern,
     id,
     chapter,
+    volume,
+    isVolume,
+    volumeTitle,
     create,
     parse,
     single,
