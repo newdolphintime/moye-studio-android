@@ -21,6 +21,7 @@ const { imageSizeFromFile } = require('image-size/fromFile')
 const { exportBook } = require('./epub')
 const Book = require('./book')
 const ext = /\.(jpg|jpeg|png|gif|webp)$/i
+const supportedImageTypes = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp'])
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'moye',
@@ -87,16 +88,39 @@ async function meta(p) {
     pending.delete(key)
   }
 }
+async function inspectImage(p) {
+  let info
+  try {
+    info = await imageSizeFromFile(p)
+  } catch {
+    throw Error('不支持的媒体格式或文件已损坏：' + path.basename(p))
+  }
+  if (
+    !info ||
+    !supportedImageTypes.has(info.type) ||
+    !(info.width > 0) ||
+    !(info.height > 0)
+  ) {
+    throw Error('不支持的媒体格式：' + path.basename(p))
+  }
+  return info
+}
 async function readFingerprint(p) {
+  const info = await inspectImage(p)
+  if (
+    ['jpg', 'jpeg', 'png'].includes(info.type) &&
+    nativeImage.createFromPath(p).isEmpty()
+  ) {
+    throw Error('图片已损坏或无法解码：' + path.basename(p))
+  }
   const hash = crypto.createHash('sha256')
   for await (const chunk of fs.createReadStream(p)) hash.update(chunk)
-  const { width, height } = await imageSizeFromFile(p)
-  return { path: p, hash: hash.digest('hex'), width, height }
+  return { path: p, hash: hash.digest('hex'), width: info.width, height: info.height }
 }
 async function scan(dir, visit) {
   const handle = await f.opendir(dir)
   for await (const e of handle) {
-    if (e.isFile() && ext.test(e.name)) {
+    if (e.isFile() && !e.name.startsWith('.') && ext.test(e.name)) {
       const p = path.join(dir, e.name)
       allowed.add(p)
       if ((await visit(p)) === false) break
@@ -107,15 +131,18 @@ const previewChecks = new Map()
 async function canPreview(p) {
   try {
     const stat = await f.stat(p)
+    if (!stat.isFile() || !stat.size) return false
     const key = JSON.stringify([p, stat.size, stat.mtimeMs, stat.ctimeMs])
     let task = previewChecks.get(key)
     if (task) previewChecks.delete(key)
-    else task = nativeImage.createThumbnailFromPath(p, { width: 180, height: 180 })
-      .then(image => !image.isEmpty()).catch(() => false)
+    else task = inspectImage(p).then(() => true, () => false)
     previewChecks.set(key, task)
-    if (previewChecks.size > 1024) previewChecks.delete(previewChecks.keys().next().value)
+    if (previewChecks.size > maxFingerprints)
+      previewChecks.delete(previewChecks.keys().next().value)
     return await task
-  } catch { return false }
+  } catch {
+    return false
+  }
 }
 async function chooseProjectPath(title) {
   const { filePath } = await dialog.showSaveDialog(win, {
@@ -349,26 +376,59 @@ const methods = {
   },
   async browse(dir, token) {
     const current = ++scanId
-    let batch = []
-    if (!dir) return
-    const tasks = new Set()
-    await scan(dir, async (p) => {
-      if (current !== scanId) return false
-      const task = canPreview(p).then(valid => {
-        if (!valid || current !== scanId) return
-        batch.push(p)
-        if (batch.length >= 32) {
-          win.webContents.send('batch', { token, paths: batch })
-          batch = []
+    if (!dir) return { count: 0, skipped: 0 }
+    let batch = [],
+      chunk = [],
+      count = 0,
+      skipped = 0,
+      flushedFirst = false
+    const flushChunk = async () => {
+      if (!chunk.length) return
+      const items = chunk
+      chunk = []
+      const results = new Array(items.length)
+      let cursor = 0
+      const workers = Math.min(8, items.length)
+      await Promise.all(
+        Array.from({ length: workers }, async () => {
+          while (cursor < items.length) {
+            if (current !== scanId) return
+            const idx = cursor++
+            results[idx] = await canPreview(items[idx])
+          }
+        }),
+      )
+      if (current !== scanId) return
+      for (let i = 0; i < items.length; i++) {
+        if (results[i]) {
+          const p = items[i]
+          allowed.add(p)
+          batch.push(p)
+          count++
+        } else {
+          skipped++
         }
-      })
-      tasks.add(task)
-      task.finally(() => tasks.delete(task))
-      if (tasks.size >= 4) await Promise.race(tasks)
-    })
-    await Promise.all(tasks)
-    if (batch.length && current === scanId)
-      win.webContents.send('batch', { token, paths: batch })
+      }
+      const threshold = flushedFirst ? 128 : 32
+      if (batch.length >= threshold && current === scanId) {
+        win.webContents.send('batch', { token, paths: batch })
+        batch = []
+        flushedFirst = true
+      }
+    }
+    const handle = await f.opendir(dir)
+    for await (const e of handle) {
+      if (current !== scanId) break
+      if (!e.isFile() || e.name.startsWith('.') || !ext.test(e.name)) continue
+      chunk.push(path.join(dir, e.name))
+      if (chunk.length >= 48) await flushChunk()
+    }
+    if (current === scanId) {
+      await flushChunk()
+      if (batch.length && current === scanId)
+        win.webContents.send('batch', { token, paths: batch })
+    }
+    return { count, skipped }
   },
   stop() {
     scanId++
@@ -377,7 +437,7 @@ const methods = {
   async sourceImage(p) {
     if (!path.isAbsolute(p) || !ext.test(p))
       throw Error('插图需要本地图片的绝对路径：' + p)
-    await imageSizeFromFile(p)
+    await inspectImage(p)
     allowed.add(p)
     return meta(p)
   },
@@ -457,7 +517,7 @@ const methods = {
       }
     if (b.cover && path.dirname(b.cover) === old) {
       const p = path.join(dir, path.basename(b.cover))
-      await imageSizeFromFile(p)
+      await inspectImage(p)
       allowed.add(p)
       changes.push([b.cover, p])
     }
@@ -485,7 +545,12 @@ app.whenReady().then(() => {
       try {
         let bytes = thumbs.get(key)
         if (!bytes) {
-          await imageSizeFromFile(p)
+          const info = await inspectImage(p)
+          if (
+            ['jpg', 'jpeg', 'png'].includes(info.type) &&
+            nativeImage.createFromPath(p).isEmpty()
+          )
+            throw Error('坏图')
           const im = await nativeImage.createThumbnailFromPath(p, {
             width: w,
             height: w,

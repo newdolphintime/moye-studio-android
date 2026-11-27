@@ -626,9 +626,39 @@ function directories() {
   updateGalleryChrome()
   browse()
 }
+let gallerySkipped = 0,
+  browseDone = false
+function galleryStatusText() {
+  return (
+    '当前目录 · ' +
+    paths.length +
+    ' 张图片' +
+    (gallerySkipped ? '（已自动过滤 ' + gallerySkipped + ' 个不支持的媒体）' : '')
+  )
+}
+function excludeUnsupportedTile(p, forToken = token) {
+  if (forToken !== token) return
+  const idx = paths.indexOf(p)
+  if (idx < 0) return
+  paths.splice(idx, 1)
+  gallerySkipped++
+  const btn = visibleTiles.get(p)
+  if (btn) {
+    btn.remove()
+    visibleTiles.delete(p)
+  }
+  pendingTileChecks.delete(p)
+  const hadSelection = selectedPaths.delete(p)
+  updateGalleryChrome()
+  if (hadSelection) refreshSelection()
+  scheduleTiles()
+  status(galleryStatusText())
+}
 async function browse() {
   const t = ++token
   galleryGeneration++
+  gallerySkipped = 0
+  browseDone = false
   selectedPaths.clear()
   dragSelection = null
   paths = []
@@ -641,10 +671,12 @@ async function browse() {
     return
   }
   try {
-    await studioAPI.browse(book.dirs[dirIndex].path, t)
+    const res = await studioAPI.browse(book.dirs[dirIndex].path, t)
     if (token === t) {
+      browseDone = true
+      if (res?.skipped) gallerySkipped += res.skipped
       updateGalleryChrome()
-      status('当前目录 · ' + paths.length + ' 张图片')
+      status(galleryStatusText())
     }
   } catch (e) {
     if (token === t) status('目录不可读，可在「管理」中重新定位 · ' + e.message)
@@ -668,6 +700,7 @@ studioAPI.onbatch((b) => {
   if (b.token === token) {
     paths.push(...b.paths)
     updateGalleryChrome()
+    if (browseDone) status(galleryStatusText())
     scheduleTiles()
   }
 })
@@ -692,6 +725,7 @@ function checkVisibleTiles() {
     if (activeTileChecks.has(path)) continue
     pendingTileChecks.delete(path)
     const generation = galleryGeneration
+    const checkToken = token
     activeTileChecks.set(path, generation)
     studioAPI.meta(path).then((meta) => {
       const btn = visibleTiles.get(path)
@@ -699,7 +733,7 @@ function checkVisibleTiles() {
       btn.dataset.hash = meta.hash
       updateTileLabel(btn)
     }).catch(() => {
-      // Unreadable images can be retried when they re-enter the viewport.
+      if (generation === galleryGeneration) excludeUnsupportedTile(path, checkToken)
     }).finally(() => {
       activeTileChecks.delete(path)
       checkVisibleTiles()
@@ -707,10 +741,12 @@ function checkVisibleTiles() {
   }
 }
 function createTile(p) {
+  const tileToken = token
   const btn = document.createElement('button')
   btn.className = 'tile'
   btn.title = p
-  btn.innerHTML = '<img decoding="async" alt="图片不可读"><span></span>'
+  btn.innerHTML = '<img decoding="async" alt=""><span></span>'
+  btn.firstChild.onerror = () => excludeUnsupportedTile(p, tileToken)
   btn.firstChild.src = imageURL(p)
   btn.lastChild.textContent = base(p)
   btn.dataset.path = p
@@ -837,9 +873,17 @@ dropEditor.ondrop = (event) => {
     await resolveSourcePictures()
     const excluded = new Set(excludedAssets())
     const batch = []
+    let unsupported = 0
     for (const path of drop.paths) {
       if (excluded.has(path)) continue
-      const pic = await studioAPI.meta(path)
+      let pic
+      try {
+        pic = await studioAPI.meta(path)
+      } catch {
+        unsupported++
+        excludeUnsupportedTile(path, drop.token)
+        continue
+      }
       if (excluded.has(pic.hash)) continue
       excluded.add(pic.hash)
       batch.push(pic)
@@ -847,12 +891,18 @@ dropEditor.ondrop = (event) => {
     if (drop.chapter !== chapter() || drop.source !== Source.raw(chapter()) ||
         drop.revision !== editRevision || drop.token !== token)
       return status('章节或素材目录已更改，请重新拖入')
-    if (!batch.length) return status('所选图片均已使用')
+    if (!batch.length)
+      return status(
+        unsupported ? '已自动过滤不支持的媒体，无可插入图片' : '所选图片均已使用',
+      )
     selectedPaths.clear()
     insertPicturesAtCaret(drop.at, batch, drop.scrollTop)
     refreshSelection()
-    const skipped = drop.paths.length - batch.length
-    status('已插入 ' + batch.length + ' 张图片' + (skipped ? '，跳过 ' + skipped + ' 张重复图片' : ''))
+    const skipped = drop.paths.length - batch.length - unsupported
+    const notes = []
+    if (skipped > 0) notes.push('跳过 ' + skipped + ' 张重复图片')
+    if (unsupported > 0) notes.push('过滤 ' + unsupported + ' 个不支持的媒体')
+    status('已插入 ' + batch.length + ' 张图片' + (notes.length ? '，' + notes.join('，') : ''))
   })
 }
 function insertPicturesAtCaret(offset, pictures, scrollTop, end = offset) {
@@ -899,8 +949,14 @@ function removePicture(c, index) {
 }
 async function photo(p) {
   await resolveSourcePictures()
-  const m = await studioAPI.meta(p),
-    hit = used.get(m.hash)
+  let m
+  try {
+    m = await studioAPI.meta(p)
+  } catch {
+    excludeUnsupportedTile(p, token)
+    return status('已自动过滤不支持的媒体 · ' + base(p))
+  }
+  const hit = used.get(m.hash)
   if (!hit && wasPictureUsed(m)) return status('此图片已从正文删除，本工程将跳过该素材')
   const promise = modal(
     base(p),
