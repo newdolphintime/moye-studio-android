@@ -211,10 +211,25 @@
     imageLayoutKey = ''
     scheduleImageRail()
   }).observe(editor)
-  let folded = false,
+  let folded = true,
     lastList = '',
     listedBook
   function drawList(force = false) {
+    const section = $('image-list')
+    if (folded && !force) {
+      section.hidden = true
+      let total = 0
+      const activePaths = new Set()
+      for (const c of book.chapters)
+        for (const pic of c.pictures) {
+          activePaths.add(pic.path)
+          total++
+        }
+      for (const entry of book.pictureHistory || [])
+        if (!activePaths.has(entry.pic.path)) total++
+      $('image-list-count').textContent = total + ' 张'
+      return
+    }
     const rows = book.chapters.flatMap((c) =>
       c.pictures.map((pic, i) => ({ c, pic, i })),
     )
@@ -223,9 +238,9 @@
       if (!activePaths.has(entry.pic.path))
         rows.push({ c: { id: entry.chapterId, title: entry.title }, pic: entry.pic,
           deleted: !entry.imported || entry.status === 'deleted', imported: !!entry.imported })
-    const section = $('image-list')
     section.hidden = folded || (!rows.length && !force)
     $('image-list-count').textContent = rows.length + ' 张'
+    if (section.hidden) return
     const key = JSON.stringify(
       rows.map(({ c, pic, deleted, imported }) => [c.id, c.title, pic.path, pic.line, !!deleted, !!imported]),
     )
@@ -345,15 +360,22 @@
     folded = true
     $('image-list').hidden = true
   }
-  let refresh
+  let refreshTimer
   document.addEventListener('bookchange', () => {
     updateGalleryChrome()
     queueMicrotask(scheduleImageRail)
-    if (listedBook !== book) drawList(true)
-    else if (!refresh) refresh = requestAnimationFrame(() => {
-      refresh = 0
+    if (listedBook !== book) {
+      listedBook = book
+      lastList = ''
+      clearTimeout(refreshTimer)
       drawList()
-    })
+      return
+    }
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => {
+      refreshTimer = 0
+      drawList()
+    }, folded ? 120 : 180)
   })
   drawList()
   scheduleImageRail()

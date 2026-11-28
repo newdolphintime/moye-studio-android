@@ -179,6 +179,16 @@ function excludedAssets() {
     for (const pic of c.pictures) entries.add(pic.path)
   return [...entries]
 }
+let historyPaths = new Set(),
+  historyHashes = new Set()
+function rebuildHistoryIndex() {
+  historyPaths = new Set()
+  historyHashes = new Set()
+  for (const entry of book.pictureHistory || []) {
+    if (entry?.pic?.path) historyPaths.add(entry.pic.path)
+    if (entry?.pic?.hash) historyHashes.add(entry.pic.hash)
+  }
+}
 function rememberPictures() {
   const history = new Map((book.pictureHistory || []).map(entry => [entry.pic.path, entry]))
   for (const c of [...(priorChapters?.chapters || []), ...book.chapters])
@@ -188,18 +198,97 @@ function rememberPictures() {
         pic: { ...old?.pic, ...pic } })
     }
   book.pictureHistory = [...history.values()]
+  rebuildHistoryIndex()
 }
 function wasPictureUsed(pic) {
-  return (book.pictureHistory || []).some(entry =>
-    entry.pic.path === pic.path || (pic.hash && entry.pic.hash === pic.hash))
+  if (historyPaths.has(pic.path)) return true
+  return !!(pic.hash && historyHashes.has(pic.hash))
 }
 function rebuildUsed() {
   used = new Map()
   book.chapters.forEach((c, i) =>
     c.pictures.forEach((p) => used.set(p.hash, { c: i, p })),
   )
+  rebuildHistoryIndex()
   syncChapterMeta()
   updateGalleryChrome()
+}
+let chapterEditMode = false,
+  lastEditedChapIndex = -1
+const selectedChapterIds = new Set()
+const unrecognizedVolumePattern =
+  /^\s*(?:第\s*[零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟0-9０-９]+\s*[卷部篇册]|卷\s*[零〇一二三四五六七八九十百千万两0-9０-９]+|(?:上|中|下|前|后|外|番外|终|序)\s*卷)(?:\s|$|[：:·\-—\u3000])/u
+
+function pruneChapterSelection() {
+  if (!selectedChapterIds.size) return
+  const valid = new Set(book.chapters.map((c) => c.id))
+  for (const id of [...selectedChapterIds]) {
+    if (!valid.has(id)) selectedChapterIds.delete(id)
+  }
+}
+function refreshChapterBatchBar() {
+  pruneChapterSelection()
+  const bar = $('chap-batch-bar'),
+    toggle = $('chap-edit-toggle'),
+    list = $('chaplist')
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(chapterEditMode))
+    toggle.textContent = chapterEditMode ? '完成' : '编辑'
+  }
+  if (bar) bar.hidden = !chapterEditMode
+  if (list) list.classList.toggle('edit-mode', chapterEditMode)
+  if (!chapterEditMode) return
+  const selectedChapters = book.chapters.filter((c) => selectedChapterIds.has(c.id))
+  const count = selectedChapters.length
+  const nonVolCount = selectedChapters.filter((c) => !Book.isVolume(c)).length
+  const volCount = selectedChapters.filter((c) => Book.isVolume(c)).length
+  if ($('chap-batch-count')) $('chap-batch-count').textContent = '已选 ' + count + ' 项'
+  if ($('chap-batch-merge')) $('chap-batch-merge').disabled = count < 2
+  if ($('chap-batch-mark-vol')) $('chap-batch-mark-vol').disabled = nonVolCount === 0
+  if ($('chap-batch-unmark-vol')) $('chap-batch-unmark-vol').disabled = volCount === 0
+  if ($('chap-batch-delete')) $('chap-batch-delete').disabled = count === 0
+  if (list) {
+    for (let i = 0; i < list.children.length; i++) {
+      const id = book.chapters[i]?.id
+      list.children[i].classList.toggle('selected', selectedChapterIds.has(id))
+    }
+  }
+}
+function setChapterEditMode(on) {
+  const next = !!on
+  if (chapterEditMode === next) {
+    refreshChapterBatchBar()
+    return
+  }
+  chapterEditMode = next
+  lastEditedChapIndex = -1
+  if (!chapterEditMode) selectedChapterIds.clear()
+  refreshChapterBatchBar()
+}
+function handleChapterRowClick(i, event) {
+  if (!chapterEditMode) {
+    selectChapter(i)
+    return
+  }
+  const c = book.chapters[i]
+  if (!c) return
+  if (event.shiftKey && lastEditedChapIndex >= 0 && lastEditedChapIndex < book.chapters.length) {
+    const a = Math.min(lastEditedChapIndex, i)
+    const b = Math.max(lastEditedChapIndex, i)
+    const select = !selectedChapterIds.has(c.id)
+    for (let k = a; k <= b; k++) {
+      const btn = $('chaplist').children[k]
+      if (btn?.hidden) continue
+      const id = book.chapters[k].id
+      if (select) selectedChapterIds.add(id)
+      else selectedChapterIds.delete(id)
+    }
+  } else {
+    if (selectedChapterIds.has(c.id)) selectedChapterIds.delete(c.id)
+    else selectedChapterIds.add(c.id)
+  }
+  lastEditedChapIndex = i
+  refreshChapterBatchBar()
 }
 function applyChapterFilter() {
   const kw = ($('chapfilter')?.value || '').trim().toLowerCase()
@@ -233,6 +322,7 @@ function syncChapterMeta() {
     btn.classList.toggle('current', i === ci)
     btn.classList.toggle('is-volume', isVol)
     btn.classList.toggle('in-volume', !isVol && inVolume)
+    btn.classList.toggle('selected', chapterEditMode && selectedChapterIds.has(c.id))
     const count = c.pictures.length
     let badge = btn.querySelector('.chap-pic-badge')
     if (count > 0) {
@@ -249,9 +339,17 @@ function syncChapterMeta() {
   })
   $('count').textContent = book.chapters.length
   applyChapterFilter()
+  refreshChapterBatchBar()
 }
 function chapterList() {
   const list = $('chaplist')
+  if (
+    list.children.length === book.chapters.length &&
+    book.chapters.every((c, i) => list.children[i].dataset.chapId === c.id)
+  ) {
+    syncChapterMeta()
+    return
+  }
   list.replaceChildren()
   const normalCount = book.chapters.filter((c) => !Book.isVolume(c)).length
   const pad = String(Math.max(1, normalCount)).length
@@ -262,13 +360,17 @@ function chapterList() {
     if (isVol) inVolume = true
     else chapSeq++
     const btn = document.createElement('button')
+    btn.dataset.chapId = c.id
+    const check = document.createElement('span')
+    check.className = 'chap-check'
+    check.setAttribute('aria-hidden', 'true')
     const idx = document.createElement('span')
     idx.className = isVol ? 'chap-idx vol-tag' : 'chap-idx'
     idx.textContent = isVol ? '卷' : String(chapSeq).padStart(Math.max(2, pad), '0')
     const name = document.createElement('span')
     name.className = 'chap-name'
     name.textContent = c.title || (isVol ? '未命名卷' : '未命名章节')
-    btn.append(idx, name)
+    btn.append(check, idx, name)
     if (c.pictures.length) {
       const picBadge = document.createElement('span')
       picBadge.className = 'chap-pic-badge'
@@ -278,14 +380,16 @@ function chapterList() {
     btn.title = c.title || (isVol ? '未命名卷' : '未命名章节')
     btn.className =
       (i === ci ? 'current' : '') +
-      (isVol ? ' is-volume' : inVolume ? ' in-volume' : '')
-    btn.onclick = () => {
-      selectChapter(i)
+      (isVol ? ' is-volume' : inVolume ? ' in-volume' : '') +
+      (chapterEditMode && selectedChapterIds.has(c.id) ? ' selected' : '')
+    btn.onclick = (event) => {
+      handleChapterRowClick(i, event)
     }
     list.append(btn)
   })
   $('count').textContent = book.chapters.length
   applyChapterFilter()
+  refreshChapterBatchBar()
 }
 function selectChapter(i, at = 0) {
   ci = i
@@ -883,11 +987,8 @@ function paintGallery() {
   })
   checkVisibleTiles()
 }
-window.addEventListener('focus', () => {
-  galleryGeneration++
-  for (const btn of visibleTiles.values()) delete btn.dataset.hash
-  scheduleTiles()
-})
+// Keep tile hashes cached across window focus events (e.g. closing Open/Save dialogs);
+// main.js already keys fingerprints by [path, size, mtimeMs, ctimeMs].
 const selectedPaths = new Set()
 let dragSelection
 function refreshSelection() {
@@ -1166,13 +1267,17 @@ function restoreProject(next, message) {
   book = next
   priorChapters = null
   book.pictureHistory ||= []
+  const hadLegacyHistory = !!book.assetHistory
   for (const [path, hash] of Object.entries(book.assetHistory || {}))
     if (!book.pictureHistory.some(entry => entry.pic.path === path))
       book.pictureHistory.push({ title: '历史素材', pic: { path, hash, line: 0 } })
   delete book.assetHistory
   rememberPictures()
-  for (const c of book.chapters)
-    if (c.source !== undefined) Source.update(c, c.source)
+  if (hadLegacyHistory) {
+    for (const c of book.chapters)
+      if (c.source !== undefined) Source.update(c, c.source)
+  }
+  setChapterEditMode(false)
   const view = book.editorState || {}
   ci = Math.max(0, book.chapters.findIndex((c) => c.id === view.chapterId))
   dirIndex = Math.max(0, book.dirs.findIndex((d) => d.path === view.directory))
@@ -2190,8 +2295,166 @@ actions.library = () => {
     if (btn) applyWidth(btn.dataset.width)
   })
 })()
-// Quick chapter filter & Undo/Redo toolbar buttons
+// Quick chapter filter, batch-edit controls & Undo/Redo toolbar buttons
 $('chapfilter')?.addEventListener('input', applyChapterFilter)
+$('chap-edit-toggle')?.addEventListener('click', () =>
+  setChapterEditMode(!chapterEditMode),
+)
+$('chap-select-all')?.addEventListener('click', () => {
+  const children = $('chaplist').children
+  for (let i = 0; i < book.chapters.length; i++) {
+    if (!children[i]?.hidden) selectedChapterIds.add(book.chapters[i].id)
+  }
+  refreshChapterBatchBar()
+})
+$('chap-select-none')?.addEventListener('click', () => {
+  selectedChapterIds.clear()
+  lastEditedChapIndex = -1
+  refreshChapterBatchBar()
+})
+$('chap-select-volumes')?.addEventListener('click', () => {
+  selectedChapterIds.clear()
+  const children = $('chaplist').children
+  let matched = 0
+  book.chapters.forEach((c, i) => {
+    if (children[i]?.hidden || Book.isVolume(c)) return
+    if (unrecognizedVolumePattern.test(c.title || '')) {
+      selectedChapterIds.add(c.id)
+      matched++
+    }
+  })
+  refreshChapterBatchBar()
+  status(
+    matched
+      ? '已自动选中 ' + matched + ' 个疑似未识别的卷，点击「标为卷」即可批量转换'
+      : '未检测到疑似未识别的卷名，请手动勾选后点击「标为卷」',
+  )
+})
+$('chap-batch-merge')?.addEventListener('click', () =>
+  run(async () => {
+    const indices = []
+    book.chapters.forEach((c, i) => {
+      if (selectedChapterIds.has(c.id)) indices.push(i)
+    })
+    if (indices.length < 2) return
+    const target = book.chapters[indices[0]]
+    const others = indices.slice(1).map((i) => book.chapters[i])
+    const previewNames = [target, ...others]
+      .slice(0, 12)
+      .map((c, idx) => (idx === 0 ? '主章：' : '并入：') + c.title)
+      .join('\n')
+    if (
+      !(await modal(
+        '合并选中的 ' + indices.length + ' 个章节？',
+        '<p>将按目录顺序合并到「' +
+          esc(target.title) +
+          '」中，完整保留插图与正文，并支持一步撤销。</p><pre>' +
+          esc(
+            previewNames +
+              (indices.length > 12 ? '\n… 其余 ' + (indices.length - 12) + ' 章' : ''),
+          ) +
+          '</pre>',
+        '确认合并',
+      ))
+    )
+      return
+    const mergedParts = [Source.raw(target)]
+    const extraPics = []
+    for (const c of others) {
+      mergedParts.push(
+        Source.raw(c)
+          .replace(/<h1(?=[\s>])/i, '<h2')
+          .replace(/<\/h1>/i, '</h2>'),
+      )
+      extraPics.push(...c.pictures)
+    }
+    const mergedChapter = { ...target }
+    Source.update(mergedChapter, mergedParts.join('\n'), extraPics)
+    const removeSet = new Set(others.map((c) => c.id))
+    const nextChapters = book.chapters
+      .map((c) => (c.id === target.id ? mergedChapter : c))
+      .filter((c) => !removeSet.has(c.id))
+    if (!protectedTextIntact(nextChapters))
+      return note('章节受到文本保护', '所选章节包含已开启文本保护的章节，请先关闭保护后再合并。')
+    book.chapters = nextChapters
+    ci = book.chapters.findIndex((c) => c.id === target.id)
+    selectedChapterIds.clear()
+    selectedChapterIds.add(target.id)
+    selectChapter(Math.max(0, ci))
+    change()
+    status('已将 ' + indices.length + ' 章合并至「' + target.title + '」')
+  }),
+)
+$('chap-batch-mark-vol')?.addEventListener('click', () =>
+  run(() => {
+    let changed = 0
+    for (const c of book.chapters) {
+      if (selectedChapterIds.has(c.id) && !Book.isVolume(c)) {
+        c.kind = 'volume'
+        changed++
+      }
+    }
+    if (!changed) return
+    syncChapterMeta()
+    change()
+    status('已将 ' + changed + ' 项标记为卷（支持一步撤销）')
+  }),
+)
+$('chap-batch-unmark-vol')?.addEventListener('click', () =>
+  run(() => {
+    let changed = 0
+    for (const c of book.chapters) {
+      if (selectedChapterIds.has(c.id) && Book.isVolume(c)) {
+        delete c.kind
+        changed++
+      }
+    }
+    if (!changed) return
+    syncChapterMeta()
+    change()
+    status('已将 ' + changed + ' 个卷还原为普通章节')
+  }),
+)
+$('chap-batch-delete')?.addEventListener('click', () =>
+  run(async () => {
+    const targets = book.chapters.filter((c) => selectedChapterIds.has(c.id))
+    if (!targets.length) return
+    if (
+      !(await modal(
+        '删除选中的 ' + targets.length + ' 项？',
+        '<p>所选章节/卷及其插图将被移除，可通过撤销一步恢复。</p><pre>' +
+          esc(
+            targets
+              .slice(0, 12)
+              .map((c) => c.title)
+              .join('\n') +
+              (targets.length > 12 ? '\n… 其余 ' + (targets.length - 12) + ' 项' : ''),
+          ) +
+          '</pre>',
+        '确认删除',
+      ))
+    )
+      return
+    const removeSet = new Set(targets.map((c) => c.id))
+    const nextChapters = book.chapters.filter((c) => !removeSet.has(c.id))
+    if (!nextChapters.length) nextChapters.push(Book.chapter())
+    if (!protectedTextIntact(nextChapters))
+      return note('章节受到文本保护', '所选章节包含已开启文本保护的章节，请先关闭保护后再删除。')
+    const curId = chapter()?.id
+    book.chapters = nextChapters
+    const keptIdx = book.chapters.findIndex((c) => c.id === curId)
+    ci = keptIdx >= 0 ? keptIdx : Math.min(ci, book.chapters.length - 1)
+    selectedChapterIds.clear()
+    selectChapter(ci)
+    change()
+    status('已删除 ' + targets.length + ' 项')
+  }),
+)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && chapterEditMode && !$('modal').open) {
+    setChapterEditMode(false)
+  }
+})
 $('btn-undo')?.addEventListener('click', () => travelHistory(false))
 $('btn-redo')?.addEventListener('click', () => travelHistory(true))
 // Resizable workspace splitters & drawer height

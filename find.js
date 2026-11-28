@@ -17,11 +17,13 @@
     worker = null
   }
   function open(show) {
+    if (show && typeof setChapterEditMode === 'function') setChapterEditMode(false)
     panel.hidden = !show
     $('chaplist').hidden =
       $('count').hidden =
       document.querySelector('.chapters .stack').hidden =
         show
+    if ($('chap-edit-toggle')) $('chap-edit-toggle').hidden = show
     if ($('chap-filter-wrap')) $('chap-filter-wrap').hidden = show
     if ($('term-tools')) $('term-tools').hidden = show
     $('sideheading').textContent = show ? '全书搜索' : '章节目录'

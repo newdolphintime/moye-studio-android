@@ -81,6 +81,15 @@
             <span id="sideheading">章节目录</span>
             <span id="count" class="badge"></span>
           </h2>
+          <button
+            id="chap-edit-toggle"
+            type="button"
+            class="btn-chap-edit"
+            aria-pressed="false"
+            title="开启多选编辑：合并多章、将未识别的卷批量标记为卷或删除"
+          >
+            编辑
+          </button>
         </div>
 
         <div id="searchpane" hidden>
@@ -143,6 +152,24 @@
             <label class="term-option"><input id="show-editor-flowers" type="checkbox" checked />编辑区桃花</label>
           </div>
           <small id="term-status" role="status"></small>
+        </div>
+
+        <div id="chap-batch-bar" class="chap-batch-bar" hidden>
+          <div class="chap-batch-top">
+            <span id="chap-batch-count" class="chap-batch-count">已选 0 项</span>
+            <div class="chap-batch-links">
+              <button id="chap-select-volumes" type="button" class="btn-link" title="自动勾选目录中标题像卷名但尚未标记为卷的项">自动选卷</button>
+              <button id="chap-select-all" type="button" class="btn-link">全选</button>
+              <button id="chap-select-none" type="button" class="btn-link">清空</button>
+            </div>
+          </div>
+          <div class="chap-batch-actions">
+            <button id="chap-batch-merge" type="button" disabled title="将勾选的多章按目录顺序合并为一章">合并所选</button>
+            <button id="chap-batch-mark-vol" type="button" disabled title="将所选项标记为分卷节点">标为卷</button>
+            <button id="chap-batch-unmark-vol" type="button" disabled title="将所选卷还原为普通章节">取消卷</button>
+            <button id="chap-batch-delete" type="button" class="btn-danger" disabled title="删除所选项（可一步撤销）">删除</button>
+          </div>
+          <small class="chap-batch-tip">单击多选 · 按住 Shift 连续范围勾选</small>
         </div>
 
         <div id="chaplist"></div>

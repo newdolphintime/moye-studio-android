@@ -43,6 +43,8 @@ let win,
 const allowed = new Set(),
   fingerprints = new Map(),
   thumbs = new Map()
+let thumbBytes = 0
+let inflightThumbs = new Map()
 const maxFingerprints = 4096
 let pendingFingerprints = new Map()
 const imageFilter = {
@@ -107,12 +109,6 @@ async function inspectImage(p) {
 }
 async function readFingerprint(p) {
   const info = await inspectImage(p)
-  if (
-    ['jpg', 'jpeg', 'png'].includes(info.type) &&
-    nativeImage.createFromPath(p).isEmpty()
-  ) {
-    throw Error('图片已损坏或无法解码：' + path.basename(p))
-  }
   const hash = crypto.createHash('sha256')
   for await (const chunk of fs.createReadStream(p)) hash.update(chunk)
   return { path: p, hash: hash.digest('hex'), width: info.width, height: info.height }
@@ -183,6 +179,8 @@ async function activateProject(p, b) {
   fingerprints.clear()
   pendingFingerprints = new Map()
   thumbs.clear()
+  thumbBytes = 0
+  inflightThumbs = new Map()
   previewChecks.clear()
   scanId++
   grantBook(b)
@@ -527,6 +525,89 @@ const methods = {
 for (const [name, fn] of Object.entries(methods))
   ipcMain.handle(name, (_, ...args) => fn(...args))
 let active = 0
+const maxThumbConcurrency = 6
+const thumbWaiters = []
+function acquireThumbSlot(signal) {
+  if (signal?.aborted) return Promise.resolve(false)
+  if (active < maxThumbConcurrency) {
+    active++
+    return Promise.resolve(true)
+  }
+  return new Promise((resolve) => {
+    const waiter = { resolve, done: false }
+    const onAbort = () => {
+      if (waiter.done) return
+      waiter.done = true
+      const idx = thumbWaiters.indexOf(waiter)
+      if (idx >= 0) thumbWaiters.splice(idx, 1)
+      resolve(false)
+    }
+    waiter.onAbort = onAbort
+    signal?.addEventListener('abort', onAbort, { once: true })
+    thumbWaiters.push(waiter)
+  })
+}
+function releaseThumbSlot() {
+  active--
+  while (active < maxThumbConcurrency && thumbWaiters.length) {
+    const waiter = thumbWaiters.shift()
+    if (waiter.done) continue
+    waiter.done = true
+    active++
+    waiter.resolve(true)
+    return
+  }
+}
+const rawMimeTypes = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+}
+function cacheThumb(key, entry) {
+  if (entry.bytes.length >= 4 * 1024 * 1024) return
+  if (thumbs.has(key)) {
+    thumbBytes -= thumbs.get(key).bytes.length
+    thumbs.delete(key)
+  }
+  thumbs.set(key, entry)
+  thumbBytes += entry.bytes.length
+  while (thumbs.size > 240 || thumbBytes > 48 * 1024 * 1024) {
+    const oldestKey = thumbs.keys().next().value
+    const oldest = thumbs.get(oldestKey)
+    thumbs.delete(oldestKey)
+    thumbBytes -= oldest.bytes.length
+  }
+}
+async function buildThumb(p, w) {
+  const info = await inspectImage(p)
+  let bytes = null
+  let mime = 'image/jpeg'
+  try {
+    const im = await nativeImage.createThumbnailFromPath(p, {
+      width: w,
+      height: w,
+    })
+    if (im && !im.isEmpty()) {
+      if (info.type === 'png') {
+        bytes = im.toPNG()
+        mime = 'image/png'
+      } else {
+        bytes = im.toJPEG(w <= 200 ? 78 : 85)
+        mime = 'image/jpeg'
+      }
+    }
+  } catch {}
+  if (!bytes || !bytes.length) {
+    // Fallback for formats (e.g. WebP/GIF on Windows) where OS Shell thumbnailer is unavailable.
+    const raw = await f.readFile(p)
+    if (!raw.length) throw Error('坏图')
+    bytes = raw
+    mime = rawMimeTypes[info.type] || 'application/octet-stream'
+  }
+  return { bytes, mime }
+}
 app.whenReady().then(() => {
   protocol.handle('moye', async (req) => {
     const url = new URL(req.url),
@@ -536,43 +617,43 @@ app.whenReady().then(() => {
     try {
       const stat = await f.stat(p),
         key = JSON.stringify([p, stat.mtimeMs, stat.size, w])
-      while (active >= 3) {
-        if (req.signal.aborted) return new Response(null, { status: 499 })
-        await new Promise((r) => setTimeout(r, 25))
-      }
-      if (req.signal.aborted) return new Response(null, { status: 499 })
-      active++
-      try {
-        let bytes = thumbs.get(key)
-        if (!bytes) {
-          const info = await inspectImage(p)
-          if (
-            ['jpg', 'jpeg', 'png'].includes(info.type) &&
-            nativeImage.createFromPath(p).isEmpty()
-          )
-            throw Error('坏图')
-          const im = await nativeImage.createThumbnailFromPath(p, {
-            width: w,
-            height: w,
-          })
-          bytes = im.toPNG()
-          if (!bytes.length) throw Error('坏图')
-          if (bytes.length < 4000000) {
-            thumbs.set(key, bytes)
-            while (
-              thumbs.size > 160 ||
-              [...thumbs.values()].reduce((n, b) => n + b.length, 0) >
-                48 * 1024 * 1024
-            )
-              thumbs.delete(thumbs.keys().next().value)
-          }
-        }
-        return new Response(bytes, {
-          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' },
+      const cached = thumbs.get(key)
+      if (cached) {
+        thumbs.delete(key)
+        thumbs.set(key, cached)
+        return new Response(cached.bytes, {
+          headers: { 'Content-Type': cached.mime, 'Cache-Control': 'private, max-age=30' },
         })
-      } finally {
-        active--
       }
+      const mapRef = inflightThumbs
+      let task = mapRef.get(key)
+      if (!task) {
+        const acquired = await acquireThumbSlot(req.signal)
+        if (!acquired) return new Response(null, { status: 499 })
+        const again = thumbs.get(key)
+        if (again) {
+          releaseThumbSlot()
+          thumbs.delete(key)
+          thumbs.set(key, again)
+          return new Response(again.bytes, {
+            headers: { 'Content-Type': again.mime, 'Cache-Control': 'private, max-age=30' },
+          })
+        }
+        task = buildThumb(p, w)
+          .then((entry) => {
+            if (mapRef === inflightThumbs) cacheThumb(key, entry)
+            return entry
+          })
+          .finally(() => {
+            mapRef.delete(key)
+            releaseThumbSlot()
+          })
+        mapRef.set(key, task)
+      }
+      const entry = await task
+      return new Response(entry.bytes, {
+        headers: { 'Content-Type': entry.mime, 'Cache-Control': 'private, max-age=30' },
+      })
     } catch {
       return new Response(null, { status: 404 })
     }
