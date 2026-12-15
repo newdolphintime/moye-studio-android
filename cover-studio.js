@@ -5,9 +5,40 @@
   const toggleBtn = $('cover-studio-toggle')
   if (!host || !workspace) return
 
-  const REF_W = 1200
-  const REF_H = 1800
+  const REF_SHORT = 1200
   const PRESET_STORAGE_KEY = 'moyeCoverPresetsV1'
+
+  /* ---------- Curated Cover Aspect Ratios ---------- */
+  const ASPECT_RATIOS = [
+    { id: '2:3', label: '2:3 标准 EPUB', sizes: { standard: [1200, 1800], hd: [1600, 2400], uhd: [2000, 3000] } },
+    { id: '5:8', label: '5:8 Kindle / 豆瓣', sizes: { standard: [1200, 1920], hd: [1600, 2560], uhd: [2000, 3200] } },
+    { id: '3:4', label: '3:4 精装画册', sizes: { standard: [1200, 1600], hd: [1500, 2000], uhd: [1800, 2400] } },
+    { id: '7:10', label: '7:10 16开出版', sizes: { standard: [1260, 1800], hd: [1680, 2400], uhd: [2100, 3000] } },
+    { id: '9:16', label: '9:16 手机竖屏', sizes: { standard: [1080, 1920], hd: [1440, 2560], uhd: [1800, 3200] } },
+    { id: '1:1', label: '1:1 方形诗集', sizes: { standard: [1200, 1200], hd: [1600, 1600], uhd: [2000, 2000] } },
+    { id: '4:3', label: '4:3 横版绘本', sizes: { standard: [1600, 1200], hd: [2000, 1500], uhd: [2400, 1800] } },
+    { id: 'custom', label: '自定义像素…', sizes: null },
+  ]
+
+  function gcd(a, b) {
+    let x = Math.abs(Math.round(a)) || 1
+    let y = Math.abs(Math.round(b)) || 1
+    while (y) {
+      const t = x % y
+      x = y
+      y = t
+    }
+    return x
+  }
+
+  function formatRatioTag(w, h, ratioId) {
+    if (ratioId && ratioId !== 'custom') return `${ratioId} · ${w}×${h}`
+    const g = gcd(w, h)
+    const rw = Math.round(w / g)
+    const rh = Math.round(h / g)
+    const ratioStr = rw <= 24 && rh <= 24 ? `${rw}:${rh}` : `1:${(h / Math.max(1, w)).toFixed(2)}`
+    return `${ratioStr} · ${w}×${h}`
+  }
 
   /* ---------- Curated Editorial Fonts ---------- */
   const FONTS = [
@@ -165,6 +196,8 @@
     const p = PALETTES[0]
     return {
       template: 'oriental-vertical',
+      ratio: '2:3',
+      quality: 'standard',
       width: 1200,
       height: 1800,
       title: t,
@@ -752,28 +785,28 @@
   }
 
   /* ---------- Editorial Frames & Spine Crease ---------- */
-  function drawFrame(ctx) {
+  function drawFrame(ctx, W, H) {
     const f = state.frame
     if (!f || f === 'none') return
     ctx.save()
     if (f === 'thin') {
       ctx.strokeStyle = hexToRgba(state.text, 0.28)
       ctx.lineWidth = 2
-      ctx.strokeRect(56, 56, REF_W - 112, REF_H - 112)
+      ctx.strokeRect(56, 56, W - 112, H - 112)
     } else if (f === 'double') {
       const c = hexToRgba(state.accent, 0.72)
       ctx.strokeStyle = c
       ctx.lineWidth = 4
-      ctx.strokeRect(54, 54, REF_W - 108, REF_H - 108)
+      ctx.strokeRect(54, 54, W - 108, H - 108)
       ctx.lineWidth = 1.6
-      ctx.strokeRect(72, 72, REF_W - 144, REF_H - 144)
+      ctx.strokeRect(72, 72, W - 144, H - 144)
       // Corner squares
       const sz = 18
       for (const [cx, cy] of [
         [54, 54],
-        [REF_W - 54 - sz, 54],
-        [54, REF_H - 54 - sz],
-        [REF_W - 54 - sz, REF_H - 54 - sz],
+        [W - 54 - sz, 54],
+        [54, H - 54 - sz],
+        [W - 54 - sz, H - 54 - sz],
       ]) {
         ctx.strokeRect(cx, cy, sz, sz)
       }
@@ -783,9 +816,9 @@
       const m = 64, l = 68
       const corners = [
         [m, m, 1, 1],
-        [REF_W - m, m, -1, 1],
-        [m, REF_H - m, 1, -1],
-        [REF_W - m, REF_H - m, -1, -1],
+        [W - m, m, -1, 1],
+        [m, H - m, 1, -1],
+        [W - m, H - m, -1, -1],
       ]
       for (const [cx, cy, dx, dy] of corners) {
         ctx.beginPath()
@@ -796,8 +829,8 @@
       }
     } else if (f === 'topbar') {
       ctx.fillStyle = state.accent
-      ctx.fillRect(0, 0, REF_W, 24)
-      ctx.fillRect(0, REF_H - 12, REF_W, 12)
+      ctx.fillRect(0, 0, W, 24)
+      ctx.fillRect(0, H - 12, W, 12)
     } else if (f === 'spine') {
       const g = ctx.createLinearGradient(0, 0, 76, 0)
       g.addColorStop(0, 'rgba(0,0,0,0.16)')
@@ -806,7 +839,7 @@
       g.addColorStop(0.84, 'rgba(0,0,0,0.12)')
       g.addColorStop(1, 'rgba(0,0,0,0)')
       ctx.fillStyle = g
-      ctx.fillRect(0, 0, 76, REF_H)
+      ctx.fillRect(0, 0, 76, H)
     }
     ctx.restore()
   }
@@ -869,10 +902,10 @@
   }
 
   /* ---------- Belly Band (腰封层) ---------- */
-  function drawBellyBand(ctx) {
+  function drawBellyBand(ctx, W, H) {
     if (!state.bandEnabled) return
-    const bh = Math.round((state.bandHeight / 100) * REF_H)
-    const by = Math.round((state.bandY / 100) * REF_H)
+    const bh = Math.max(150, Math.round((state.bandHeight / 100) * H))
+    const by = Math.min(H - bh - 24, Math.round((state.bandY / 100) * H))
     ctx.save()
     // Cast subtle physical shadow above/below band
     ctx.shadowColor = 'rgba(0,0,0,0.2)'
@@ -882,25 +915,25 @@
       state.bandStyle === 'vellum'
         ? hexToRgba(state.bandBg, 0.78)
         : state.bandBg
-    ctx.fillRect(0, by, REF_W, bh)
+    ctx.fillRect(0, by, W, bh)
     ctx.shadowColor = 'transparent'
 
     // Crisp hairline borders
     ctx.fillStyle = hexToRgba(state.bandTextColor, 0.16)
-    ctx.fillRect(0, by, REF_W, 2)
-    ctx.fillRect(0, by + bh - 2, REF_W, 2)
+    ctx.fillRect(0, by, W, 2)
+    ctx.fillRect(0, by + bh - 2, W, 2)
 
     // Left vertical accent stripe
     ctx.fillStyle = state.accent
-    ctx.fillRect(72, by + 34, 6, bh - 68)
+    ctx.fillRect(72, by + 30, 6, Math.max(40, bh - 60))
 
     const subFam = resolveFontFamily(state.subFont)
     const titleFam = resolveFontFamily(state.titleFont)
     const bandCopy = state.bandText || state.subtitle || ''
     drawHorizontalBlock(ctx, bandCopy, {
       x: 108,
-      y: by + Math.max(30, (bh - 86) / 2),
-      maxWidth: REF_W - 220,
+      y: by + Math.max(26, (bh - 86) / 2),
+      maxWidth: W - 220,
       fontSize: Math.max(24, Math.min(40, state.subSize + 4)),
       weight: 600,
       family: titleFam,
@@ -911,9 +944,9 @@
     })
     if (state.publisher) {
       drawHorizontalBlock(ctx, state.publisher, {
-        x: REF_W - 76,
-        y: by + bh - 56,
-        maxWidth: 420,
+        x: W - 76,
+        y: by + bh - 52,
+        maxWidth: Math.min(460, W * 0.45),
         fontSize: 21,
         weight: 500,
         family: subFam,
@@ -935,32 +968,35 @@
       canvas.height = state.height
     }
     const ctx = canvas.getContext('2d')
+    const scale = Math.min(canvas.width, canvas.height) / REF_SHORT
+    const W = canvas.width / scale
+    const H = canvas.height / scale
     ctx.save()
-    ctx.scale(canvas.width / REF_W, canvas.height / REF_H)
+    ctx.scale(scale, scale)
 
     // 1. Base Background
     if (state.bgMode === 'solid') {
       ctx.fillStyle = state.bg
-      ctx.fillRect(0, 0, REF_W, REF_H)
+      ctx.fillRect(0, 0, W, H)
     } else if (state.bgMode === 'radial') {
-      const g = ctx.createRadialGradient(REF_W * 0.5, REF_H * 0.35, 60, REF_W * 0.5, REF_H * 0.5, REF_H * 0.78)
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.35, 60, W * 0.5, H * 0.5, Math.max(W, H) * 0.78)
       g.addColorStop(0, state.bg)
       g.addColorStop(1, state.bg2)
       ctx.fillStyle = g
-      ctx.fillRect(0, 0, REF_W, REF_H)
+      ctx.fillRect(0, 0, W, H)
     } else {
-      const g = ctx.createLinearGradient(0, 0, REF_W * 0.35, REF_H)
+      const g = ctx.createLinearGradient(0, 0, W * 0.35, H)
       g.addColorStop(0, state.bg)
       g.addColorStop(1, state.bg2)
       ctx.fillStyle = g
-      ctx.fillRect(0, 0, REF_W, REF_H)
+      ctx.fillRect(0, 0, W, H)
     }
 
     const tpl = state.template
     const titleFam = resolveFontFamily(state.titleFont)
     const subFam = resolveFontFamily(state.subFont)
-    const ox = (state.offsetX / 100) * 320
-    const oy = (state.offsetY / 100) * 440
+    const ox = (state.offsetX / 100) * (W * 0.27)
+    const oy = (state.offsetY / 100) * (H * 0.25)
     const hasImg = !!loadedImg
     const fit = state.imageFit
     const scrimDir =
@@ -971,26 +1007,27 @@
       state.direction === 'vertical' ||
       (state.direction === 'auto' && ['oriental-vertical', 'belly-band', 'letterpress-card'].includes(tpl))
 
-    let autoSealPos = { x: REF_W - 140, y: REF_H - 180 }
+    let autoSealPos = { x: W - 140, y: H - 160 }
 
     // Helper for overridden photo framing modes
     const drawOverriddenPhoto = () => {
       if (!hasImg || fit === 'auto') return false
       if (fit === 'full') {
-        drawPhotoInRect(ctx, 0, 0, REF_W, REF_H, 'rect', 0)
-        drawScrim(ctx, 0, 0, REF_W, REF_H, scrimDir, state.overlayOpacity, state.bg)
+        drawPhotoInRect(ctx, 0, 0, W, H, 'rect', 0)
+        drawScrim(ctx, 0, 0, W, H, scrimDir, state.overlayOpacity, state.bg)
       } else if (fit === 'top') {
-        drawPhotoInRect(ctx, 0, 0, REF_W, REF_H * 0.56, 'rect', 0)
-        drawScrim(ctx, 0, 0, REF_W, REF_H * 0.56, scrimDir, state.overlayOpacity * 0.7, state.bg)
+        drawPhotoInRect(ctx, 0, 0, W, H * 0.56, 'rect', 0)
+        drawScrim(ctx, 0, 0, W, H * 0.56, scrimDir, state.overlayOpacity * 0.7, state.bg)
       } else if (fit === 'bottom') {
-        drawPhotoInRect(ctx, 0, REF_H * 0.44, REF_W, REF_H * 0.56, 'rect', 0)
-        drawScrim(ctx, 0, REF_H * 0.44, REF_W, REF_H * 0.56, scrimDir, state.overlayOpacity * 0.7, state.bg)
+        drawPhotoInRect(ctx, 0, H * 0.44, W, H * 0.56, 'rect', 0)
+        drawScrim(ctx, 0, H * 0.44, W, H * 0.56, scrimDir, state.overlayOpacity * 0.7, state.bg)
       } else if (fit === 'card') {
-        drawPhotoInRect(ctx, 130, 150, REF_W - 260, 920, 'rect', state.imgRadius)
+        drawPhotoInRect(ctx, Math.round(W * 0.11), Math.round(H * 0.085), Math.round(W * 0.78), Math.round(H * 0.51), 'rect', state.imgRadius)
       } else if (fit === 'arch') {
-        drawPhotoInRect(ctx, 170, 140, REF_W - 340, 960, 'arch', 0)
+        drawPhotoInRect(ctx, Math.round(W * 0.14), Math.round(H * 0.08), Math.round(W * 0.72), Math.round(H * 0.53), 'arch', 0)
       } else if (fit === 'circle') {
-        drawPhotoInRect(ctx, 210, 190, 780, 780, 'circle', 0)
+        const d = Math.round(Math.min(W * 0.65, H * 0.52))
+        drawPhotoInRect(ctx, Math.round((W - d) / 2), Math.round(H * 0.11), d, d, 'circle', 0)
       }
       return true
     }
@@ -1001,18 +1038,18 @@
     if (tpl === 'oriental-vertical') {
       if (!drewOverride) {
         if (hasImg) {
-          drawPhotoInRect(ctx, 0, 0, REF_W, REF_H, 'rect', 0)
-          drawScrim(ctx, 0, 0, REF_W, REF_H, scrimDir, state.overlayOpacity, state.bg)
+          drawPhotoInRect(ctx, 0, 0, W, H, 'rect', 0)
+          drawScrim(ctx, 0, 0, W, H, scrimDir, state.overlayOpacity, state.bg)
         } else {
-          drawMotif(ctx, { x: 0, y: REF_H * 0.45, w: REF_W, h: REF_H * 0.55 })
+          drawMotif(ctx, { x: 0, y: H * 0.45, w: W, h: H * 0.55 })
         }
       }
       // Subtle top-left series micro-label
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
           x: 118,
-          y: 94,
-          maxWidth: 500,
+          y: Math.round(H * 0.052),
+          maxWidth: Math.min(500, W * 0.45),
           fontSize: 22,
           weight: 500,
           family: subFam,
@@ -1022,11 +1059,13 @@
         })
       }
       if (isVert) {
+        const titleTopY = Math.round(H * 0.105) + oy
+        const titleSizeClamped = Math.min(state.titleSize, Math.round(H * 0.082))
         const res = drawVerticalBlock(ctx, state.title, {
-          x: REF_W - 140 + ox,
-          y: 190 + oy,
-          maxHeight: 1120,
-          fontSize: state.titleSize,
+          x: W - Math.round(W * 0.116) + ox,
+          y: titleTopY,
+          maxHeight: Math.round(H * 0.62),
+          fontSize: titleSizeClamped,
           weight: state.titleWeight,
           family: titleFam,
           color: state.text,
@@ -1037,12 +1076,12 @@
         // Delicate vertical accent rule left of title
         const ruleX = Math.max(120, res.leftX - 54)
         ctx.fillStyle = hexToRgba(state.accent, 0.55)
-        ctx.fillRect(ruleX, 200 + oy, 2.5, Math.min(460, Math.max(160, res.height * 0.6)))
+        ctx.fillRect(ruleX, titleTopY + 10, 2.5, Math.min(Math.round(H * 0.28), Math.max(140, res.height * 0.6)))
         if (state.subtitle) {
           drawVerticalBlock(ctx, state.subtitle, {
             x: ruleX - 28,
-            y: 220 + oy,
-            maxHeight: 900,
+            y: titleTopY + 28,
+            maxHeight: Math.round(H * 0.52),
             fontSize: state.subSize,
             weight: 400,
             family: subFam,
@@ -1054,8 +1093,8 @@
         if (state.author) {
           drawVerticalBlock(ctx, state.author + '  著', {
             x: 166,
-            y: REF_H - 540,
-            maxHeight: 420,
+            y: Math.round(H * 0.68),
+            maxHeight: Math.round(H * 0.24),
             fontSize: Math.max(24, state.subSize + 2),
             weight: 500,
             family: subFam,
@@ -1064,15 +1103,15 @@
             spacing: 8,
           })
         }
-        autoSealPos = { x: res.rightX - state.titleSize / 2, y: Math.min(REF_H - 160, res.bottomY + 62) }
+        autoSealPos = { x: res.rightX - titleSizeClamped / 2, y: Math.min(H - 120, res.bottomY + 58) }
       } else {
         const align = state.align === 'auto' ? 'right' : state.align
-        const tx = align === 'left' ? 100 : align === 'center' ? REF_W / 2 : REF_W - 100
+        const tx = align === 'left' ? 118 : align === 'center' ? W / 2 : W - 108
         const res = drawHorizontalBlock(ctx, state.title, {
           x: tx + ox,
-          y: 260 + oy,
-          maxWidth: REF_W - 200,
-          fontSize: state.titleSize,
+          y: Math.round(H * 0.15) + oy,
+          maxWidth: W - 220,
+          fontSize: Math.min(state.titleSize, Math.round(H * 0.088)),
           weight: state.titleWeight,
           family: titleFam,
           color: state.text,
@@ -1085,7 +1124,7 @@
           drawHorizontalBlock(ctx, state.subtitle, {
             x: tx + ox,
             y: res.lastY + 34,
-            maxWidth: REF_W - 220,
+            maxWidth: W - 220,
             fontSize: state.subSize,
             weight: 400,
             family: subFam,
@@ -1096,9 +1135,9 @@
         }
         if (state.author) {
           drawHorizontalBlock(ctx, state.author, {
-            x: 100,
-            y: REF_H - 170,
-            maxWidth: 600,
+            x: 118,
+            y: H - 166,
+            maxWidth: Math.min(600, W * 0.55),
             fontSize: state.subSize + 4,
             weight: 500,
             family: subFam,
@@ -1107,13 +1146,13 @@
             spacing: 5,
           })
         }
-        autoSealPos = { x: REF_W - 140, y: REF_H - 150 }
+        autoSealPos = { x: W - 140, y: H - 140 }
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
           x: 118,
-          y: REF_H - 96,
-          maxWidth: REF_W - 280,
+          y: H - 88,
+          maxWidth: W - 280,
           fontSize: 20,
           weight: 400,
           family: subFam,
@@ -1124,30 +1163,30 @@
       }
     } else if (tpl === 'swiss-marber') {
       // Top 1/3 Marber typographic grid band
-      const bandH = 600
+      const bandH = Math.max(430, Math.round(H * 0.333))
       ctx.fillStyle = state.bandBg
-      ctx.fillRect(0, 0, REF_W, bandH)
+      ctx.fillRect(0, 0, W, bandH)
       // Bottom 2/3 art/color zone
       if (!drewOverride) {
         if (hasImg) {
-          drawPhotoInRect(ctx, 0, bandH, REF_W, REF_H - bandH, 'rect', 0)
-          drawScrim(ctx, 0, bandH, REF_W, REF_H - bandH, scrimDir, state.overlayOpacity * 0.6, state.bg)
+          drawPhotoInRect(ctx, 0, bandH, W, H - bandH, 'rect', 0)
+          drawScrim(ctx, 0, bandH, W, H - bandH, scrimDir, state.overlayOpacity * 0.6, state.bg)
         } else {
-          drawMotif(ctx, { x: 0, y: bandH, w: REF_W, h: REF_H - bandH })
+          drawMotif(ctx, { x: 0, y: bandH, w: W, h: H - bandH })
         }
       }
       // Crisp Swiss architectural hairlines
       ctx.fillStyle = state.bandTextColor
-      ctx.fillRect(0, bandH - 4, REF_W, 4)
+      ctx.fillRect(0, bandH - 4, W, 4)
       ctx.fillStyle = hexToRgba(state.bandTextColor, 0.2)
-      ctx.fillRect(88, 128, REF_W - 176, 2)
+      ctx.fillRect(88, 122, W - 176, 2)
 
       // Top colophon row
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
           x: 88,
-          y: 72,
-          maxWidth: 620,
+          y: 68,
+          maxWidth: Math.round(W * 0.54),
           fontSize: 22,
           weight: 600,
           family: subFam,
@@ -1158,9 +1197,9 @@
       }
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
-          x: REF_W - 88,
-          y: 72,
-          maxWidth: 420,
+          x: W - 88,
+          y: 68,
+          maxWidth: Math.round(W * 0.36),
           fontSize: 24,
           weight: 600,
           family: subFam,
@@ -1170,12 +1209,12 @@
         })
       }
       const align = state.align === 'auto' ? 'left' : state.align
-      const tx = align === 'center' ? REF_W / 2 : align === 'right' ? REF_W - 88 : 88
+      const tx = align === 'center' ? W / 2 : align === 'right' ? W - 88 : 88
       const res = drawHorizontalBlock(ctx, state.title, {
         x: tx + ox,
-        y: 176 + oy * 0.45,
-        maxWidth: REF_W - 176,
-        fontSize: Math.min(state.titleSize, 132),
+        y: Math.round(bandH * 0.28) + oy * 0.45,
+        maxWidth: W - 176,
+        fontSize: Math.min(state.titleSize, Math.round(bandH * 0.22)),
         weight: state.titleWeight,
         family: titleFam,
         color: state.bandTextColor,
@@ -1187,8 +1226,8 @@
       if (state.subtitle) {
         drawHorizontalBlock(ctx, state.subtitle, {
           x: tx + ox,
-          y: Math.min(bandH - 76, res.lastY + 24),
-          maxWidth: REF_W - 176,
+          y: Math.min(bandH - 68, res.lastY + 22),
+          maxWidth: W - 176,
           fontSize: state.subSize,
           weight: 400,
           family: subFam,
@@ -1201,8 +1240,8 @@
         const pubColor = hasImg ? '#FFFFFF' : isDarkColor(state.bg) ? '#F4EFE6' : state.text
         drawHorizontalBlock(ctx, state.publisher, {
           x: 88,
-          y: REF_H - 86,
-          maxWidth: REF_W - 176,
+          y: H - 82,
+          maxWidth: W - 176,
           fontSize: 22,
           weight: 500,
           family: subFam,
@@ -1211,9 +1250,12 @@
           spacing: 5,
         })
       }
-      autoSealPos = { x: REF_W - 126, y: bandH - 88 }
+      autoSealPos = { x: W - 126, y: bandH - 88 }
     } else if (tpl === 'gallery-window') {
-      const winX = 148, winY = 160, winW = REF_W - 296, winH = 920
+      const winX = Math.round(W * 0.123)
+      const winY = Math.round(H * 0.09)
+      const winW = W - winX * 2
+      const winH = Math.round(H * 0.51)
       if (!drewOverride) {
         if (hasImg) {
           ctx.save()
@@ -1242,9 +1284,9 @@
       }
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
-          x: REF_W / 2,
-          y: 86,
-          maxWidth: REF_W - 200,
+          x: W / 2,
+          y: Math.round(H * 0.046),
+          maxWidth: W - 200,
           fontSize: 21,
           weight: 500,
           family: subFam,
@@ -1254,12 +1296,12 @@
         })
       }
       const align = state.align === 'auto' ? 'center' : state.align
-      const tx = align === 'left' ? 148 : align === 'right' ? REF_W - 148 : REF_W / 2
+      const tx = align === 'left' ? winX : align === 'right' ? W - winX : W / 2
       const res = drawHorizontalBlock(ctx, state.title, {
         x: tx + ox,
-        y: 1152 + oy * 0.5,
-        maxWidth: REF_W - 220,
-        fontSize: Math.min(state.titleSize, 126),
+        y: winY + winH + Math.round(H * 0.04) + oy * 0.5,
+        maxWidth: W - 220,
+        fontSize: Math.min(state.titleSize, Math.round(H * 0.072)),
         weight: state.titleWeight,
         family: titleFam,
         color: state.text,
@@ -1270,13 +1312,13 @@
       })
       // Subtle centered accent rule
       ctx.fillStyle = state.accent
-      const rx = align === 'left' ? 148 : align === 'right' ? REF_W - 228 : REF_W / 2 - 40
-      ctx.fillRect(rx, res.lastY + 26, 80, 3)
+      const rx = align === 'left' ? winX : align === 'right' ? W - winX - 80 : W / 2 - 40
+      ctx.fillRect(rx, res.lastY + 22, 80, 3)
       if (state.subtitle) {
         drawHorizontalBlock(ctx, state.subtitle, {
           x: tx + ox,
-          y: res.lastY + 52,
-          maxWidth: REF_W - 260,
+          y: res.lastY + 44,
+          maxWidth: W - 240,
           fontSize: state.subSize,
           weight: 400,
           family: subFam,
@@ -1287,9 +1329,9 @@
       }
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
-          x: REF_W / 2,
-          y: REF_H - 180,
-          maxWidth: REF_W - 240,
+          x: W / 2,
+          y: H - Math.max(140, Math.round(H * 0.1)),
+          maxWidth: W - 240,
           fontSize: state.subSize + 4,
           weight: 600,
           family: subFam,
@@ -1300,9 +1342,9 @@
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W / 2,
-          y: REF_H - 102,
-          maxWidth: REF_W - 240,
+          x: W / 2,
+          y: H - 82,
+          maxWidth: W - 240,
           fontSize: 20,
           weight: 400,
           family: subFam,
@@ -1311,21 +1353,21 @@
           spacing: 5,
         })
       }
-      autoSealPos = { x: REF_W - 180, y: 1200 }
+      autoSealPos = { x: W - winX - 30, y: winY + winH + 54 }
     } else if (tpl === 'cinema-bleed') {
       if (!drewOverride) {
         if (hasImg) {
-          drawPhotoInRect(ctx, 0, 0, REF_W, REF_H, 'rect', 0)
-          drawScrim(ctx, 0, 0, REF_W, REF_H, scrimDir, Math.max(24, state.overlayOpacity), state.bg)
+          drawPhotoInRect(ctx, 0, 0, W, H, 'rect', 0)
+          drawScrim(ctx, 0, 0, W, H, scrimDir, Math.max(24, state.overlayOpacity), state.bg)
         } else {
-          drawMotif(ctx, { x: 0, y: 120, w: REF_W, h: 1080 })
+          drawMotif(ctx, { x: 0, y: Math.round(H * 0.067), w: W, h: Math.round(H * 0.6) })
         }
       }
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
-          x: REF_W / 2,
-          y: 112,
-          maxWidth: REF_W - 180,
+          x: W / 2,
+          y: Math.round(H * 0.062),
+          maxWidth: W - 180,
           fontSize: 22,
           weight: 500,
           family: subFam,
@@ -1335,13 +1377,13 @@
         })
       }
       const align = state.align === 'auto' ? 'center' : state.align
-      const tx = align === 'left' ? 104 : align === 'right' ? REF_W - 104 : REF_W / 2
+      const tx = align === 'left' ? 104 : align === 'right' ? W - 104 : W / 2
       if (isVert) {
         const res = drawVerticalBlock(ctx, state.title, {
-          x: REF_W / 2 + ox,
-          y: 300 + oy,
-          maxHeight: 980,
-          fontSize: state.titleSize,
+          x: W / 2 + ox,
+          y: Math.round(H * 0.165) + oy,
+          maxHeight: Math.round(H * 0.54),
+          fontSize: Math.min(state.titleSize, Math.round(H * 0.082)),
           weight: state.titleWeight,
           family: titleFam,
           color: state.text,
@@ -1349,13 +1391,13 @@
           spacing: state.letterSpacing,
           useEffect: true,
         })
-        autoSealPos = { x: REF_W / 2, y: Math.min(REF_H - 220, res.bottomY + 66) }
+        autoSealPos = { x: W / 2, y: Math.min(H - 180, res.bottomY + 62) }
       } else {
         const res = drawHorizontalBlock(ctx, state.title, {
           x: tx + ox,
-          y: 1070 + oy,
-          maxWidth: REF_W - 180,
-          fontSize: state.titleSize,
+          y: Math.round(H * 0.58) + oy,
+          maxWidth: W - 180,
+          fontSize: Math.min(state.titleSize, Math.round(H * 0.088)),
           weight: state.titleWeight,
           family: titleFam,
           color: state.text,
@@ -1365,13 +1407,13 @@
           useEffect: true,
         })
         ctx.fillStyle = state.accent
-        const rx = align === 'left' ? 104 : align === 'right' ? REF_W - 224 : REF_W / 2 - 60
-        ctx.fillRect(rx, res.lastY + 28, 120, 3)
+        const rx = align === 'left' ? 104 : align === 'right' ? W - 224 : W / 2 - 60
+        ctx.fillRect(rx, res.lastY + 24, 120, 3)
         if (state.subtitle) {
           drawHorizontalBlock(ctx, state.subtitle, {
             x: tx + ox,
-            y: res.lastY + 56,
-            maxWidth: REF_W - 200,
+            y: res.lastY + 48,
+            maxWidth: W - 200,
             fontSize: state.subSize,
             weight: 400,
             family: subFam,
@@ -1380,13 +1422,13 @@
             spacing: 4,
           })
         }
-        autoSealPos = { x: REF_W - 140, y: 150 }
+        autoSealPos = { x: W - 140, y: 150 }
       }
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
           x: tx,
-          y: REF_H - 220,
-          maxWidth: REF_W - 200,
+          y: H - Math.max(150, Math.round(H * 0.122)),
+          maxWidth: W - 200,
           fontSize: state.subSize + 6,
           weight: 500,
           family: subFam,
@@ -1397,9 +1439,9 @@
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W / 2,
-          y: REF_H - 104,
-          maxWidth: REF_W - 200,
+          x: W / 2,
+          y: H - 86,
+          maxWidth: W - 200,
           fontSize: 20,
           weight: 400,
           family: subFam,
@@ -1409,29 +1451,30 @@
         })
       }
     } else if (tpl === 'editorial-split') {
-      const splitY = 1040
+      const splitY = Math.round(H * 0.578)
+      const bottomH = H - splitY
       if (!drewOverride) {
         if (hasImg) {
-          drawPhotoInRect(ctx, 0, 0, REF_W, splitY, 'rect', 0)
-          drawScrim(ctx, 0, 0, REF_W, splitY, scrimDir, state.overlayOpacity * 0.45, state.bg)
+          drawPhotoInRect(ctx, 0, 0, W, splitY, 'rect', 0)
+          drawScrim(ctx, 0, 0, W, splitY, scrimDir, state.overlayOpacity * 0.45, state.bg)
         } else {
-          drawMotif(ctx, { x: 0, y: 80, w: REF_W, h: splitY - 120 })
+          drawMotif(ctx, { x: 0, y: Math.round(H * 0.045), w: W, h: splitY - Math.round(H * 0.068) })
         }
       }
       // Solid contrasting bottom editorial block
       ctx.fillStyle = state.bandBg
-      ctx.fillRect(0, splitY, REF_W, REF_H - splitY)
+      ctx.fillRect(0, splitY, W, bottomH)
       ctx.fillStyle = state.accent
-      ctx.fillRect(0, splitY, REF_W, 8)
+      ctx.fillRect(0, splitY, W, 8)
 
       if (state.series) {
         ctx.fillStyle = state.accent
         const tagW = Math.min(480, Math.max(180, state.series.length * 18 + 52))
-        roundedRectPath(ctx, 88, 76, tagW, 46, 999)
+        roundedRectPath(ctx, 88, 72, tagW, 46, 999)
         ctx.fill()
         drawHorizontalBlock(ctx, state.series, {
           x: 88 + tagW / 2,
-          y: 88,
+          y: 84,
           maxWidth: tagW - 24,
           fontSize: 20,
           weight: 600,
@@ -1442,12 +1485,12 @@
         })
       }
       const align = state.align === 'auto' ? 'left' : state.align
-      const tx = align === 'center' ? REF_W / 2 : align === 'right' ? REF_W - 92 : 92
+      const tx = align === 'center' ? W / 2 : align === 'right' ? W - 92 : 92
       const res = drawHorizontalBlock(ctx, state.title, {
         x: tx + ox,
-        y: splitY + 86 + oy * 0.4,
-        maxWidth: REF_W - 184,
-        fontSize: Math.min(state.titleSize, 128),
+        y: splitY + Math.round(bottomH * 0.115) + oy * 0.4,
+        maxWidth: W - 184,
+        fontSize: Math.min(state.titleSize, Math.round(bottomH * 0.175)),
         weight: state.titleWeight,
         family: titleFam,
         color: state.bandTextColor,
@@ -1459,8 +1502,8 @@
       if (state.subtitle) {
         drawHorizontalBlock(ctx, state.subtitle, {
           x: tx + ox,
-          y: res.lastY + 28,
-          maxWidth: REF_W - 184,
+          y: res.lastY + 24,
+          maxWidth: W - 184,
           fontSize: state.subSize,
           weight: 400,
           family: subFam,
@@ -1472,8 +1515,8 @@
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
           x: 92,
-          y: REF_H - 122,
-          maxWidth: 540,
+          y: H - 108,
+          maxWidth: Math.round(W * 0.46),
           fontSize: state.subSize + 4,
           weight: 600,
           family: subFam,
@@ -1484,9 +1527,9 @@
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W - 92,
-          y: REF_H - 118,
-          maxWidth: 480,
+          x: W - 92,
+          y: H - 104,
+          maxWidth: Math.round(W * 0.42),
           fontSize: 21,
           weight: 400,
           family: subFam,
@@ -1495,17 +1538,17 @@
           spacing: 4,
         })
       }
-      autoSealPos = { x: REF_W - 138, y: splitY + 132 }
+      autoSealPos = { x: W - 138, y: splitY + 124 }
     } else if (tpl === 'classic-frame') {
       if (!drewOverride && hasImg) {
-        drawPhotoInRect(ctx, 72, 72, REF_W - 144, REF_H - 144, 'rect', 0)
-        drawScrim(ctx, 72, 72, REF_W - 144, REF_H - 144, scrimDir, Math.max(42, state.overlayOpacity), state.bg)
+        drawPhotoInRect(ctx, 72, 72, W - 144, H - 144, 'rect', 0)
+        drawScrim(ctx, 72, 72, W - 144, H - 144, scrimDir, Math.max(42, state.overlayOpacity), state.bg)
       }
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
-          x: REF_W / 2,
-          y: 168,
-          maxWidth: REF_W - 280,
+          x: W / 2,
+          y: Math.round(H * 0.093),
+          maxWidth: W - 280,
           fontSize: 22,
           weight: 500,
           family: subFam,
@@ -1515,12 +1558,12 @@
         })
       }
       const align = state.align === 'auto' ? 'center' : state.align
-      const tx = align === 'left' ? 140 : align === 'right' ? REF_W - 140 : REF_W / 2
+      const tx = align === 'left' ? 140 : align === 'right' ? W - 140 : W / 2
       const res = drawHorizontalBlock(ctx, state.title, {
         x: tx + ox,
-        y: 440 + oy,
-        maxWidth: REF_W - 260,
-        fontSize: state.titleSize,
+        y: Math.round(H * 0.245) + oy,
+        maxWidth: W - 260,
+        fontSize: Math.min(state.titleSize, Math.round(H * 0.088)),
         weight: state.titleWeight,
         family: titleFam,
         color: state.text,
@@ -1530,29 +1573,29 @@
         useEffect: true,
       })
       // Classic diamond ornament divider
-      const divY = res.lastY + 56
+      const divY = res.lastY + Math.round(H * 0.032)
       ctx.strokeStyle = hexToRgba(state.accent, 0.65)
       ctx.lineWidth = 2
       ctx.beginPath()
-      ctx.moveTo(REF_W / 2 - 190, divY)
-      ctx.lineTo(REF_W / 2 - 26, divY)
-      ctx.moveTo(REF_W / 2 + 26, divY)
-      ctx.lineTo(REF_W / 2 + 190, divY)
+      ctx.moveTo(W / 2 - 190, divY)
+      ctx.lineTo(W / 2 - 26, divY)
+      ctx.moveTo(W / 2 + 26, divY)
+      ctx.lineTo(W / 2 + 190, divY)
       ctx.stroke()
       ctx.fillStyle = state.accent
       ctx.beginPath()
-      ctx.moveTo(REF_W / 2, divY - 12)
-      ctx.lineTo(REF_W / 2 + 12, divY)
-      ctx.lineTo(REF_W / 2, divY + 12)
-      ctx.lineTo(REF_W / 2 - 12, divY)
+      ctx.moveTo(W / 2, divY - 12)
+      ctx.lineTo(W / 2 + 12, divY)
+      ctx.lineTo(W / 2, divY + 12)
+      ctx.lineTo(W / 2 - 12, divY)
       ctx.closePath()
       ctx.fill()
 
       if (state.subtitle) {
         drawHorizontalBlock(ctx, state.subtitle, {
           x: tx + ox,
-          y: divY + 46,
-          maxWidth: REF_W - 280,
+          y: divY + 42,
+          maxWidth: W - 280,
           fontSize: state.subSize,
           weight: 400,
           family: subFam,
@@ -1564,9 +1607,9 @@
       }
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
-          x: REF_W / 2,
-          y: REF_H - 330,
-          maxWidth: REF_W - 280,
+          x: W / 2,
+          y: H - Math.max(210, Math.round(H * 0.183)),
+          maxWidth: W - 280,
           fontSize: state.subSize + 8,
           weight: 500,
           family: titleFam,
@@ -1577,9 +1620,9 @@
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W / 2,
-          y: REF_H - 180,
-          maxWidth: REF_W - 280,
+          x: W / 2,
+          y: H - Math.max(120, Math.round(H * 0.1)),
+          maxWidth: W - 280,
           fontSize: 21,
           weight: 400,
           family: subFam,
@@ -1588,21 +1631,21 @@
           spacing: 7,
         })
       }
-      autoSealPos = { x: REF_W / 2, y: REF_H - 430 }
+      autoSealPos = { x: W / 2, y: H - Math.max(280, Math.round(H * 0.24)) }
     } else if (tpl === 'poster-typo') {
       if (!drewOverride) {
         if (hasImg) {
-          drawPhotoInRect(ctx, 0, 0, REF_W, REF_H, 'rect', 0)
-          drawScrim(ctx, 0, 0, REF_W, REF_H, scrimDir, Math.max(45, state.overlayOpacity), state.bg)
+          drawPhotoInRect(ctx, 0, 0, W, H, 'rect', 0)
+          drawScrim(ctx, 0, 0, W, H, scrimDir, Math.max(45, state.overlayOpacity), state.bg)
         } else {
-          drawMotif(ctx, { x: 0, y: 0, w: REF_W, h: REF_H })
+          drawMotif(ctx, { x: 0, y: 0, w: W, h: H })
         }
       }
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
           x: 84,
-          y: 104,
-          maxWidth: REF_W - 168,
+          y: Math.round(H * 0.058),
+          maxWidth: W - 168,
           fontSize: 24,
           weight: 600,
           family: subFam,
@@ -1612,12 +1655,12 @@
         })
       }
       const align = state.align === 'auto' ? 'left' : state.align
-      const tx = align === 'center' ? REF_W / 2 : align === 'right' ? REF_W - 84 : 84
+      const tx = align === 'center' ? W / 2 : align === 'right' ? W - 84 : 84
       const res = drawHorizontalBlock(ctx, state.title, {
         x: tx + ox,
-        y: 230 + oy,
-        maxWidth: REF_W - 168,
-        fontSize: Math.round(state.titleSize * 1.28),
+        y: Math.round(H * 0.13) + oy,
+        maxWidth: W - 168,
+        fontSize: Math.round(Math.min(state.titleSize * 1.28, H * 0.115)),
         weight: Math.max(700, state.titleWeight),
         family: titleFam,
         color: state.text,
@@ -1627,12 +1670,12 @@
         useEffect: true,
       })
       ctx.fillStyle = state.accent
-      ctx.fillRect(84, res.lastY + 46, REF_W - 168, 6)
+      ctx.fillRect(84, res.lastY + 40, W - 168, 6)
       if (state.subtitle) {
         drawHorizontalBlock(ctx, state.subtitle, {
           x: tx + ox,
-          y: res.lastY + 84,
-          maxWidth: REF_W - 168,
+          y: res.lastY + 76,
+          maxWidth: W - 168,
           fontSize: state.subSize + 4,
           weight: 400,
           family: subFam,
@@ -1644,12 +1687,12 @@
       }
       // Bottom Swiss rule metadata bar
       ctx.fillStyle = hexToRgba(state.text, 0.22)
-      ctx.fillRect(84, REF_H - 188, REF_W - 168, 2)
+      ctx.fillRect(84, H - 172, W - 168, 2)
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
           x: 84,
-          y: REF_H - 146,
-          maxWidth: 560,
+          y: H - 134,
+          maxWidth: Math.round(W * 0.48),
           fontSize: state.subSize + 6,
           weight: 600,
           family: subFam,
@@ -1660,9 +1703,9 @@
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W - 84,
-          y: REF_H - 140,
-          maxWidth: 460,
+          x: W - 84,
+          y: H - 128,
+          maxWidth: Math.round(W * 0.42),
           fontSize: 22,
           weight: 500,
           family: subFam,
@@ -1671,22 +1714,23 @@
           spacing: 4,
         })
       }
-      autoSealPos = { x: REF_W - 132, y: 120 }
+      autoSealPos = { x: W - 132, y: 120 }
     } else if (tpl === 'belly-band') {
       if (!drewOverride) {
         if (hasImg) {
-          drawPhotoInRect(ctx, 0, 0, REF_W, REF_H, 'rect', 0)
-          drawScrim(ctx, 0, 0, REF_W, REF_H, scrimDir, state.overlayOpacity * 0.55, state.bg)
+          drawPhotoInRect(ctx, 0, 0, W, H, 'rect', 0)
+          drawScrim(ctx, 0, 0, W, H, scrimDir, state.overlayOpacity * 0.55, state.bg)
         } else {
-          drawMotif(ctx, { x: 80, y: 120, w: REF_W - 160, h: 1080 })
+          drawMotif(ctx, { x: 80, y: Math.round(H * 0.068), w: W - 160, h: Math.round(H * 0.6) })
         }
       }
       if (isVert) {
+        const titleSizeClamped = Math.min(state.titleSize, Math.round(H * 0.08))
         const res = drawVerticalBlock(ctx, state.title, {
-          x: REF_W - 156 + ox,
-          y: 164 + oy,
-          maxHeight: 920,
-          fontSize: state.titleSize,
+          x: W - Math.round(W * 0.13) + ox,
+          y: Math.round(H * 0.09) + oy,
+          maxHeight: Math.round(H * 0.52),
+          fontSize: titleSizeClamped,
           weight: state.titleWeight,
           family: titleFam,
           color: state.text,
@@ -1697,8 +1741,8 @@
         if (state.author) {
           drawVerticalBlock(ctx, state.author, {
             x: res.leftX - 54,
-            y: 210 + oy,
-            maxHeight: 540,
+            y: Math.round(H * 0.116) + oy,
+            maxHeight: Math.round(H * 0.34),
             fontSize: state.subSize + 4,
             weight: 500,
             family: subFam,
@@ -1707,15 +1751,15 @@
             spacing: 8,
           })
         }
-        autoSealPos = { x: res.rightX - state.titleSize / 2, y: Math.min(1140, res.bottomY + 56) }
+        autoSealPos = { x: res.rightX - titleSizeClamped / 2, y: Math.min(Math.round(H * 0.64), res.bottomY + 56) }
       } else {
         const align = state.align === 'auto' ? 'center' : state.align
-        const tx = align === 'left' ? 110 : align === 'right' ? REF_W - 110 : REF_W / 2
+        const tx = align === 'left' ? 110 : align === 'right' ? W - 110 : W / 2
         const res = drawHorizontalBlock(ctx, state.title, {
           x: tx + ox,
-          y: 280 + oy,
-          maxWidth: REF_W - 220,
-          fontSize: state.titleSize,
+          y: Math.round(H * 0.16) + oy,
+          maxWidth: W - 220,
+          fontSize: Math.min(state.titleSize, Math.round(H * 0.088)),
           weight: state.titleWeight,
           family: titleFam,
           color: state.text,
@@ -1727,8 +1771,8 @@
         if (state.author) {
           drawHorizontalBlock(ctx, state.author, {
             x: tx + ox,
-            y: res.lastY + 42,
-            maxWidth: REF_W - 220,
+            y: res.lastY + 38,
+            maxWidth: W - 220,
             fontSize: state.subSize + 4,
             weight: 500,
             family: subFam,
@@ -1737,13 +1781,13 @@
             spacing: 6,
           })
         }
-        autoSealPos = { x: REF_W - 140, y: 150 }
+        autoSealPos = { x: W - 140, y: 150 }
       }
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
-          x: 112,
-          y: 108,
-          maxWidth: 500,
+          x: 118,
+          y: Math.round(H * 0.06),
+          maxWidth: Math.min(500, W * 0.45),
           fontSize: 21,
           weight: 500,
           family: subFam,
@@ -1754,7 +1798,10 @@
       }
     } else if (tpl === 'zine-diagonal') {
       // Top-left bold asymmetric header + middle framed image/motif
-      const artX = 112, artY = 670, artW = REF_W - 224, artH = 820
+      const artX = Math.round(W * 0.093)
+      const artY = Math.round(H * 0.372)
+      const artW = W - artX * 2
+      const artH = Math.round(H * 0.456)
       if (!drewOverride) {
         if (hasImg) {
           drawPhotoInRect(ctx, artX, artY, artW, artH, 'rect', state.imgRadius)
@@ -1775,9 +1822,9 @@
       }
       if (state.series) {
         drawHorizontalBlock(ctx, state.series, {
-          x: 112,
-          y: 120,
-          maxWidth: 680,
+          x: artX,
+          y: Math.round(H * 0.068),
+          maxWidth: Math.round(W * 0.6),
           fontSize: 22,
           weight: 600,
           family: subFam,
@@ -1787,12 +1834,12 @@
         })
       }
       const align = state.align === 'auto' ? 'left' : state.align
-      const tx = align === 'center' ? REF_W / 2 : align === 'right' ? REF_W - 112 : 112
+      const tx = align === 'center' ? W / 2 : align === 'right' ? W - artX : artX
       const res = drawHorizontalBlock(ctx, state.title, {
         x: tx + ox,
-        y: 196 + oy * 0.45,
-        maxWidth: REF_W - 224,
-        fontSize: Math.min(state.titleSize, 134),
+        y: Math.round(H * 0.11) + oy * 0.45,
+        maxWidth: artW,
+        fontSize: Math.min(state.titleSize, Math.round(H * 0.075)),
         weight: state.titleWeight,
         family: titleFam,
         color: state.text,
@@ -1804,8 +1851,8 @@
       if (state.subtitle) {
         drawHorizontalBlock(ctx, state.subtitle, {
           x: tx + ox,
-          y: Math.min(artY - 76, res.lastY + 26),
-          maxWidth: REF_W - 224,
+          y: Math.min(artY - 64, res.lastY + 22),
+          maxWidth: artW,
           fontSize: state.subSize,
           weight: 400,
           family: subFam,
@@ -1816,9 +1863,9 @@
       }
       if (state.author) {
         drawHorizontalBlock(ctx, state.author, {
-          x: 112,
-          y: REF_H - 160,
-          maxWidth: 520,
+          x: artX,
+          y: H - Math.max(120, Math.round(H * 0.088)),
+          maxWidth: Math.round(W * 0.44),
           fontSize: state.subSize + 4,
           weight: 600,
           family: subFam,
@@ -1829,9 +1876,9 @@
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W - 112,
-          y: REF_H - 156,
-          maxWidth: 460,
+          x: W - artX,
+          y: H - Math.max(116, Math.round(H * 0.086)),
+          maxWidth: Math.round(W * 0.42),
           fontSize: 21,
           weight: 500,
           family: subFam,
@@ -1840,17 +1887,17 @@
           spacing: 4,
         })
       }
-      autoSealPos = { x: REF_W - 150, y: 150 }
+      autoSealPos = { x: W - 150, y: 150 }
     } else if (tpl === 'letterpress-card') {
       if (!drewOverride && hasImg) {
-        drawPhotoInRect(ctx, 0, 0, REF_W, REF_H, 'rect', 0)
-        drawScrim(ctx, 0, 0, REF_W, REF_H, scrimDir, Math.max(36, state.overlayOpacity), state.bg)
+        drawPhotoInRect(ctx, 0, 0, W, H, 'rect', 0)
+        drawScrim(ctx, 0, 0, W, H, scrimDir, Math.max(36, state.overlayOpacity), state.bg)
       }
       // Elevated tipped-in cream title plate
-      const cardW = isVert ? 540 : 820
-      const cardH = isVert ? 1040 : 680
-      const cardX = (REF_W - cardW) / 2 + ox * 0.5
-      const cardY = (isVert ? 250 : 390) + oy * 0.5
+      const cardW = Math.min(W - 180, isVert ? Math.round(W * 0.45) : Math.round(W * 0.68))
+      const cardH = Math.min(H - 260, isVert ? Math.round(H * 0.58) : Math.round(H * 0.46))
+      const cardX = (W - cardW) / 2 + ox * 0.5
+      const cardY = Math.round((H - cardH) * 0.42) + oy * 0.5
       ctx.save()
       ctx.shadowColor = 'rgba(0,0,0,0.34)'
       ctx.shadowBlur = 42
@@ -1865,11 +1912,12 @@
       ctx.stroke()
 
       if (isVert) {
+        const titleSizeClamped = Math.min(state.titleSize, Math.round(cardH * 0.105))
         const res = drawVerticalBlock(ctx, state.title, {
           x: cardX + cardW * 0.54,
-          y: cardY + 96,
-          maxHeight: cardH - 280,
-          fontSize: Math.min(state.titleSize, 108),
+          y: cardY + Math.round(cardH * 0.092),
+          maxHeight: cardH - Math.round(cardH * 0.27),
+          fontSize: titleSizeClamped,
           weight: state.titleWeight,
           family: titleFam,
           color: state.bandTextColor,
@@ -1879,9 +1927,9 @@
         })
         if (state.author) {
           drawVerticalBlock(ctx, state.author, {
-            x: cardX + 94,
-            y: cardY + cardH - 440,
-            maxHeight: 340,
+            x: cardX + Math.max(76, Math.round(cardW * 0.17)),
+            y: cardY + cardH - Math.min(440, Math.round(cardH * 0.42)),
+            maxHeight: Math.min(340, Math.round(cardH * 0.34)),
             fontSize: Math.max(24, state.subSize),
             weight: 500,
             family: subFam,
@@ -1890,13 +1938,13 @@
             spacing: 8,
           })
         }
-        autoSealPos = { x: cardX + cardW / 2, y: Math.min(cardY + cardH - 86, res.bottomY + 62) }
+        autoSealPos = { x: cardX + cardW * 0.54, y: Math.min(cardY + cardH - 76, res.bottomY + 58) }
       } else {
         const res = drawHorizontalBlock(ctx, state.title, {
           x: cardX + cardW / 2,
-          y: cardY + 128,
+          y: cardY + Math.round(cardH * 0.18),
           maxWidth: cardW - 120,
-          fontSize: Math.min(state.titleSize, 104),
+          fontSize: Math.min(state.titleSize, Math.round(cardH * 0.16)),
           weight: state.titleWeight,
           family: titleFam,
           color: state.bandTextColor,
@@ -1908,7 +1956,7 @@
         if (state.subtitle) {
           drawHorizontalBlock(ctx, state.subtitle, {
             x: cardX + cardW / 2,
-            y: res.lastY + 34,
+            y: res.lastY + 28,
             maxWidth: cardW - 140,
             fontSize: state.subSize,
             weight: 400,
@@ -1921,7 +1969,7 @@
         if (state.author) {
           drawHorizontalBlock(ctx, state.author, {
             x: cardX + cardW / 2,
-            y: cardY + cardH - 118,
+            y: cardY + cardH - 108,
             maxWidth: cardW - 120,
             fontSize: state.subSize + 4,
             weight: 600,
@@ -1931,13 +1979,13 @@
             spacing: 6,
           })
         }
-        autoSealPos = { x: cardX + cardW - 92, y: cardY + cardH - 92 }
+        autoSealPos = { x: cardX + cardW - 86, y: cardY + cardH - 86 }
       }
       if (state.publisher && !state.bandEnabled) {
         drawHorizontalBlock(ctx, state.publisher, {
-          x: REF_W / 2,
-          y: REF_H - 132,
-          maxWidth: REF_W - 200,
+          x: W / 2,
+          y: H - Math.max(92, Math.round(H * 0.075)),
+          maxWidth: W - 200,
           fontSize: 22,
           weight: 500,
           family: subFam,
@@ -1954,24 +2002,24 @@
       ctx.save()
       ctx.globalAlpha = state.textureAlpha / 100
       ctx.fillStyle = pat
-      ctx.fillRect(0, 0, REF_W, REF_H)
+      ctx.fillRect(0, 0, W, H)
       ctx.restore()
     }
 
     // 3. Editorial Frame / Spine Crease
-    drawFrame(ctx)
+    drawFrame(ctx, W, H)
 
     // 4. Optional Belly Band
-    drawBellyBand(ctx)
+    drawBellyBand(ctx, W, H)
 
     // 5. Vermilion Seal
     const sealCoords =
       state.sealPos === 'bottom-left'
-        ? { x: 148, y: REF_H - 165 }
+        ? { x: 148, y: H - 150 }
         : state.sealPos === 'bottom-right'
-          ? { x: REF_W - 148, y: REF_H - 165 }
+          ? { x: W - 148, y: H - 150 }
           : state.sealPos === 'top-right'
-            ? { x: REF_W - 148, y: 156 }
+            ? { x: W - 148, y: 150 }
             : autoSealPos
     drawSeal(ctx, sealCoords.x, sealCoords.y)
 
@@ -2061,7 +2109,7 @@
           <span class="divider" aria-hidden="true"></span>
           <span class="cs-title-group">
             <span>封面设计工作台</span>
-            <span class="lang-chip">2:3 EPUB</span>
+            <span class="lang-chip" id="cs-ratio-badge">2:3 · 1200×1800</span>
           </span>
         </div>
         <div class="cs-topbar-center">
@@ -2069,11 +2117,18 @@
             <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6"/><circle cx="5.5" cy="5.5" r="0.95" fill="currentColor" stroke="none"/><circle cx="10.5" cy="5.5" r="0.95" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="0.95" fill="currentColor" stroke="none"/><circle cx="5.5" cy="10.5" r="0.95" fill="currentColor" stroke="none"/><circle cx="10.5" cy="10.5" r="0.95" fill="currentColor" stroke="none"/></svg>
             <span>随机灵感</span>
           </button>
-          <select id="cs-resolution" class="cs-size-select" aria-label="输出分辨率" title="封面导出分辨率">
-            <option value="1200x1800" selected>1200 × 1800 标准</option>
-            <option value="1400x2100">1400 × 2100 精印</option>
-            <option value="1600x2400">1600 × 2400 高清</option>
+          <select id="cs-ratio" class="cs-size-select" aria-label="封面比例" title="封面画幅比例"></select>
+          <select id="cs-quality" class="cs-size-select" aria-label="输出清晰度" title="输出清晰度">
+            <option value="standard" selected>标准</option>
+            <option value="hd">高清</option>
+            <option value="uhd">超清</option>
           </select>
+          <div class="cs-custom-dims" id="cs-custom-dims" hidden>
+            <input type="number" id="cs-custom-w" class="cs-dim-input" min="400" max="4000" step="10" aria-label="封面宽度（像素）" title="自定义宽度（400–4000 px）" />
+            <span class="cs-dim-sep">×</span>
+            <input type="number" id="cs-custom-h" class="cs-dim-input" min="400" max="4000" step="10" aria-label="封面高度（像素）" title="自定义高度（400–4000 px）" />
+            <button type="button" id="cs-swap-dims" class="cs-swap-btn" title="互换宽高（横竖切换）">⇄</button>
+          </div>
         </div>
         <div class="cs-topbar-right">
           <button type="button" id="cs-export-png" title="将封面导出为独立 PNG 图片">导出 PNG</button>
@@ -2513,6 +2568,12 @@
       palGrid.append(btn)
     })
 
+    // Populate aspect ratio selector
+    const ratioSel = $('cs-ratio')
+    ASPECT_RATIOS.forEach((r) => {
+      ratioSel.add(new Option(r.label, r.id))
+    })
+
     populateFontSelects()
     bindStudioEvents()
     renderPresetList()
@@ -2601,6 +2662,19 @@
     }
   }
 
+  function fitCanvasFrame() {
+    const wrap = $('cs-canvas-wrap')
+    const frame = $('cs-book-frame')
+    if (!wrap || !frame) return
+    const availW = Math.max(220, Math.min(wrap.clientWidth - 64, 720))
+    const availH = Math.max(220, wrap.clientHeight - 48)
+    const cw = Math.max(1, state.width || 1200)
+    const ch = Math.max(1, state.height || 1800)
+    const s = Math.min(availW / cw, availH / ch)
+    frame.style.setProperty('--cs-box-w', Math.max(120, Math.round(cw * s)) + 'px')
+    frame.style.setProperty('--cs-box-h', Math.max(120, Math.round(ch * s)) + 'px')
+  }
+
   function syncControlsFromState() {
     const setVal = (id, v) => {
       const el = $(id)
@@ -2608,7 +2682,15 @@
       if (el.type === 'checkbox') el.checked = !!v
       else el.value = v ?? ''
     }
-    setVal('cs-resolution', `${state.width}x${state.height}`)
+    setVal('cs-ratio', state.ratio || '2:3')
+    setVal('cs-quality', state.quality || 'standard')
+    const isCustomRatio = state.ratio === 'custom'
+    if ($('cs-quality')) $('cs-quality').hidden = isCustomRatio
+    if ($('cs-custom-dims')) $('cs-custom-dims').hidden = !isCustomRatio
+    if ($('cs-custom-w') && document.activeElement !== $('cs-custom-w')) $('cs-custom-w').value = state.width
+    if ($('cs-custom-h') && document.activeElement !== $('cs-custom-h')) $('cs-custom-h').value = state.height
+    if ($('cs-ratio-badge')) $('cs-ratio-badge').textContent = formatRatioTag(state.width, state.height, state.ratio)
+    fitCanvasFrame()
     setVal('cs-bg', state.bg)
     setVal('cs-bg2', state.bg2)
     setVal('cs-text', state.text)
@@ -2735,14 +2817,46 @@
       syncControlsFromState()
     })
 
-    // Resolution selector
-    $('cs-resolution').onchange = (e) => {
-      const [w, h] = e.target.value.split('x').map(Number)
-      if (w > 0 && h > 0) {
-        state.width = w
-        state.height = h
-        scheduleRender()
+    // Aspect Ratio & Quality / Custom Dimensions
+    const applyRatioDims = () => {
+      const preset = ASPECT_RATIOS.find((r) => r.id === state.ratio)
+      if (preset && preset.sizes) {
+        const pair = preset.sizes[state.quality] || preset.sizes.standard
+        state.width = pair[0]
+        state.height = pair[1]
       }
+      syncControlsFromState()
+      renderCover()
+    }
+    $('cs-ratio').onchange = (e) => {
+      state.ratio = e.target.value
+      applyRatioDims()
+    }
+    $('cs-quality').onchange = (e) => {
+      state.quality = e.target.value
+      applyRatioDims()
+    }
+    const clampDim = (v, fallback) => {
+      const n = Math.round(Number(v))
+      if (!Number.isFinite(n) || n <= 0) return fallback
+      return Math.max(400, Math.min(4000, n))
+    }
+    const commitCustomDims = () => {
+      state.ratio = 'custom'
+      state.width = clampDim($('cs-custom-w').value, state.width)
+      state.height = clampDim($('cs-custom-h').value, state.height)
+      syncControlsFromState()
+      renderCover()
+    }
+    $('cs-custom-w').addEventListener('change', commitCustomDims)
+    $('cs-custom-h').addEventListener('change', commitCustomDims)
+    $('cs-swap-dims').onclick = () => {
+      const prevW = state.width
+      state.width = state.height
+      state.height = prevW
+      state.ratio = 'custom'
+      syncControlsFromState()
+      renderCover()
     }
 
     // Random inspiration button
@@ -2936,6 +3050,11 @@
 
     // Drag & drop local image file directly onto canvas stage
     const wrap = $('cs-canvas-wrap')
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (!host.hidden) fitCanvasFrame()
+      }).observe(wrap)
+    }
     wrap.addEventListener('dragover', (e) => {
       if (e.dataTransfer?.types?.includes('Files')) {
         e.preventDefault()
@@ -3060,6 +3179,7 @@
     if ($('image-list')) $('image-list').hidden = true
     host.hidden = false
     if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true')
+    requestAnimationFrame(fitCanvasFrame)
     status('封面设计工作台 · 可自由定制纯文字或自定义图片封面')
   }
 
