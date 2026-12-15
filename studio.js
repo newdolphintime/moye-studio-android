@@ -1442,20 +1442,40 @@ actions.import = async () => {
 }
 actions.meta = async () => {
   let cover = book.cover
+  let openCoverStudioAfter = false
   const promise = modal(
     '书籍信息',
     label('书名', field('name', book.title)) +
       label('作者', field('author', book.author)) +
       label('语言', field('lang', book.lang)) +
-      '<div class="row"><button type="button" id="cover">选择封面</button><button type="button" id="nocover">清除封面</button></div><p class="path" id="coverpath"></p>',
+      '<div class="row"><button type="button" id="cover">选择封面</button><button type="button" id="design-cover" class="btn-accent-soft">设计封面</button><button type="button" id="nocover">清除封面</button></div>' +
+      '<div id="meta-cover-preview" class="meta-cover-preview" hidden><img id="meta-cover-img" alt="当前封面预览" /></div>' +
+      '<p class="path" id="coverpath"></p>',
   )
-  $('coverpath').textContent = cover
+  const syncCoverPreview = () => {
+    $('coverpath').textContent = cover
+    const wrap = $('meta-cover-preview')
+    const img = $('meta-cover-img')
+    if (wrap && img) {
+      wrap.hidden = !cover
+      if (cover) img.src = imageURL(cover, 'page') + '&v=' + Date.now()
+    }
+  }
+  syncCoverPreview()
   $('cover').onclick = async () => {
     const p = await studioAPI.image()
-    if (p) $('coverpath').textContent = cover = p
+    if (p) {
+      cover = p
+      syncCoverPreview()
+    }
   }
   $('nocover').onclick = () => {
-    $('coverpath').textContent = cover = ''
+    cover = ''
+    syncCoverPreview()
+  }
+  $('design-cover').onclick = () => {
+    openCoverStudioAfter = true
+    $('ok').click()
   }
   if (await promise) {
     book.title = $('name').value.trim() || '未命名作品'
@@ -1464,6 +1484,9 @@ actions.meta = async () => {
     book.cover = cover
     $('bookname').textContent = book.title
     mark()
+    if (openCoverStudioAfter && typeof actions.coverStudio === 'function') {
+      queueMicrotask(() => actions.coverStudio(true))
+    }
   }
 }
 actions.section = async () => {

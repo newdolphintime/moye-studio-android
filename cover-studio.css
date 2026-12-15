@@ -1,0 +1,729 @@
+/* ==========================================================================
+   墨页 · Custom Book Cover Design Studio
+   Matches Moye's OKLCH studio aesthetic across light (清素) / warm (宣纸) / dark (墨夜)
+   ========================================================================== */
+
+.btn-cover-trigger[aria-expanded='true'] {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+.meta-cover-preview {
+  margin: 8px 0;
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+  box-shadow: var(--shadow-hairline);
+}
+
+.meta-cover-preview img {
+  max-height: 160px;
+  max-width: 100%;
+  border-radius: 6px;
+  box-shadow: var(--shadow-card);
+  display: block;
+}
+
+/* Standalone Cover Studio Workspace Shell */
+.cover-studio {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  overflow: hidden;
+  animation: cs-enter 0.2s var(--ease-out);
+}
+
+@keyframes cs-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cs-topbar {
+  height: 46px;
+  padding: 0 14px;
+  background: var(--page);
+  border-bottom: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.cs-topbar-left,
+.cs-topbar-center,
+.cs-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cs-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.cs-size-select {
+  height: 28px;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  box-shadow: var(--shadow-btn);
+  border-radius: var(--radius-control);
+}
+
+/* Main 2-Column Studio Body: Live Canvas Stage + Precision Inspector */
+.cs-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Left Canvas Preview Stage (beautifului.dev diagonal micro-stripe backdrop) */
+.cs-stage-pane {
+  flex: 1 1 0;
+  min-width: 340px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--stripe-bg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0,
+    transparent 7px,
+    var(--stripe) 7px,
+    var(--stripe) 8px
+  );
+  position: relative;
+  overflow: hidden;
+}
+
+.cs-stage-bar {
+  padding: 10px 16px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.cs-stage-hint {
+  font-size: 11px;
+  color: var(--ink-3);
+  background: var(--surface);
+  box-shadow: var(--shadow-hairline);
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.cs-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 24px 24px;
+  position: relative;
+}
+
+.cs-book-frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  box-shadow: var(--shadow-overlay);
+  transition:
+    transform 0.28s var(--ease-out),
+    box-shadow 0.28s var(--ease-out),
+    border-radius 0.28s var(--ease-out);
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* Optional 3D Hardback Book Mockup Overlay (preview only — never exported) */
+.cs-book-frame.mockup-3d {
+  border-radius: 3px 10px 10px 3px;
+  box-shadow:
+    -1px 0 0 oklch(0% 0 0 / 0.14),
+    10px 16px 38px oklch(0% 0 0 / 0.24),
+    24px 28px 64px oklch(0% 0 0 / 0.16);
+}
+
+.cs-book-frame.mockup-3d::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.24) 0%,
+    rgba(255, 255, 255, 0.22) 1.6%,
+    rgba(0, 0, 0, 0.14) 3.4%,
+    rgba(255, 255, 255, 0.1) 4.4%,
+    rgba(255, 255, 255, 0) 8%,
+    rgba(255, 255, 255, 0.04) 55%,
+    rgba(0, 0, 0, 0.08) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.cs-book-frame.mockup-3d::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  right: -7px;
+  width: 7px;
+  border-radius: 0 3px 3px 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    #f6f4ee 0,
+    #f6f4ee 1px,
+    #dedad0 1px,
+    #dedad0 2px
+  );
+  box-shadow:
+    inset 1px 0 2px rgba(0, 0, 0, 0.18),
+    2px 0 5px rgba(0, 0, 0, 0.12);
+}
+
+#cs-canvas {
+  display: block;
+  max-width: min(100%, 480px);
+  max-height: calc(100vh - 196px);
+  width: auto;
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: inherit;
+  background: #ffffff;
+  user-select: none;
+}
+
+#cs-canvas.can-pan {
+  cursor: grab;
+}
+#cs-canvas.can-pan.panning {
+  cursor: grabbing;
+}
+
+.cs-canvas-wrap.drag-over::after {
+  content: '释放图片设为封面背景';
+  position: absolute;
+  inset: 16px;
+  border-radius: var(--radius-window);
+  border: 2px dashed var(--accent);
+  background: color-mix(in oklch, var(--accent-tint) 82%, transparent);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  z-index: 8;
+  pointer-events: none;
+}
+
+/* Right Precision Inspector Sidebar */
+.cs-inspector {
+  width: 416px;
+  min-width: 340px;
+  max-width: 460px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--page);
+  border-left: 1px dashed var(--line-strong);
+  min-height: 0;
+}
+
+.cs-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 8px 12px;
+  border-bottom: 1px dashed var(--line);
+  background: var(--page);
+  flex-shrink: 0;
+}
+
+.cs-tabs button {
+  height: 30px;
+  padding: 0 6px;
+  font-size: 12px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+}
+
+.cs-tabs button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.cs-tabs button.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-btn);
+}
+
+.cs-panels {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px 20px;
+}
+
+.cs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cs-section {
+  background: var(--surface);
+  box-shadow: var(--shadow-hairline);
+  border-radius: var(--radius-card);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cs-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cs-section-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Template Grid (10 schematic thumbnails) */
+.cs-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.cs-tpl-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  box-shadow: var(--shadow-hairline);
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+}
+
+.cs-tpl-card:hover {
+  background: var(--hover);
+  box-shadow: var(--shadow-btn);
+}
+
+.cs-tpl-card.active {
+  background: var(--accent-tint);
+  box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 3px var(--accent-tint);
+}
+
+.cs-tpl-thumb {
+  width: 30px;
+  height: 44px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-hairline);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cs-tpl-thumb svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cs-tpl-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cs-tpl-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.cs-tpl-desc {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+  line-height: 1.25;
+}
+
+/* Color Palette Swatch Grid */
+.cs-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.cs-palette-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  box-shadow: var(--shadow-hairline);
+  justify-content: flex-start;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.cs-palette-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.cs-palette-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.cs-swatch-pair {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+.cs-swatch-accent {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  border-top-left-radius: 4px;
+}
+
+/* Form Fields, Sliders & Color Inputs */
+.cs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cs-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.cs-field-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+.cs-field input[type='text'],
+.cs-field textarea,
+.cs-field select {
+  width: 100%;
+  font-size: 12.5px;
+  background: var(--field);
+  box-shadow: var(--shadow-inset-field), var(--shadow-hairline);
+  border-radius: var(--radius-control);
+  padding: 6px 9px;
+}
+
+.cs-field input[type='text']:focus,
+.cs-field textarea:focus,
+.cs-field select:focus {
+  background: var(--surface);
+}
+
+.cs-field textarea {
+  resize: vertical;
+  min-height: 54px;
+  line-height: 1.45;
+}
+
+.cs-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cs-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.cs-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.cs-color-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: var(--field);
+  box-shadow: var(--shadow-hairline);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.cs-color-item input[type='color'] {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cs-range {
+  width: 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+  accent-color: var(--accent);
+  height: 18px;
+  cursor: pointer;
+}
+
+.cs-range:hover,
+.cs-range:focus-visible {
+  box-shadow: none;
+}
+
+.cs-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--field);
+  box-shadow: var(--shadow-hairline);
+}
+
+.cs-seg button {
+  height: 25px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+}
+
+.cs-seg button:hover {
+  color: var(--ink);
+  background: transparent;
+}
+
+.cs-seg button.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-btn);
+}
+
+/* Gallery Picker Strip inside Image Tab */
+.cs-gallery-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  max-height: 164px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.cs-gallery-pick {
+  padding: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  aspect-ratio: 3 / 4;
+  background: var(--canvas);
+  box-shadow: var(--shadow-hairline);
+}
+
+.cs-gallery-pick img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cs-gallery-pick.active {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.cs-img-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  box-shadow: var(--shadow-hairline);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.cs-img-name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Font Cards & Custom Presets */
+.cs-font-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.cs-font-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.cs-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cs-preset-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  box-shadow: var(--shadow-hairline);
+}
+
+.cs-preset-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-preset-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cs-preset-actions button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.cs-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cs-check-row input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.cs-inline-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cs-inline-btns button {
+  flex: 1;
+  height: 30px;
+}
+
+@media (max-width: 1120px) {
+  .cs-inspector {
+    width: 356px;
+  }
+  .cs-palette-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

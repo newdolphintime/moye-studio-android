@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src moye: data:; frame-src 'self' about:; connect-src 'self'; object-src 'none'"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src moye: data: blob:; font-src 'self' data: blob:; frame-src 'self' about:; connect-src 'self'; object-src 'none'"
     />
     <title>墨页 · EPUB 制作工具</title>
     <link rel="stylesheet" href="studio.css" />
+    <link rel="stylesheet" href="cover-studio.css" />
   </head>
   <body>
     <header class="topbar">
@@ -36,6 +37,17 @@
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
           <span>搜索</span>
           <kbd class="kbd" data-kbd="F">⌘F</kbd>
+        </button>
+
+        <button
+          id="cover-studio-toggle"
+          class="btn-tool btn-cover-trigger"
+          data-a="coverStudio"
+          aria-expanded="false"
+          title="打开独立封面设计工作台：支持纯文字排版、自定义图片、字体与多风格模板"
+        >
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="10" height="12" rx="1.6"/><path d="M5.5 5.2h5M5.5 7.6h3.5"/><circle cx="10.2" cy="10.6" r="1.4"/></svg>
+          <span>封面设计</span>
         </button>
 
         <span class="tool-sep" aria-hidden="true"></span>
@@ -374,6 +386,13 @@
       </aside>
     </main>
 
+    <section
+      id="cover-studio"
+      class="cover-studio"
+      aria-label="自定义图书封面设计工作台"
+      hidden
+    ></section>
+
     <section id="image-list" aria-label="已插入图片列表" hidden>
       <div id="image-list-resizer" class="drawer-resizer" role="separator" aria-orientation="horizontal" title="拖动调整插图列表高度"></div>
       <div class="bar drawer-bar">
@@ -453,5 +472,6 @@
     <script src="highlight.js"></script>
     <script src="find.js"></script>
     <script src="sentence-pictures.js"></script>
+    <script src="cover-studio.js"></script>
   </body>
 </html>

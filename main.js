@@ -63,6 +63,7 @@ function grantBook(b) {
   for (const c of b.chapters)
     for (const pic of c.pictures) allowed.add(pic.path)
   if (b.cover) allowed.add(b.cover)
+  if (b.coverDesign?.imagePath) allowed.add(b.coverDesign.imagePath)
 }
 async function meta(p) {
   if (!allowed.has(p)) throw Error('请先选择图片目录')
@@ -372,6 +373,86 @@ const methods = {
     if (p) allowed.add(p)
     return p
   },
+  async importFont() {
+    const p = await choose([
+      { name: '字体文件', extensions: ['ttf', 'otf', 'woff', 'woff2'] },
+    ])
+    if (!p) return null
+    const bytes = await f.readFile(p)
+    if (bytes.length > 40 * 1024 * 1024)
+      throw Error('字体文件过大（上限 40 MB）')
+    return {
+      name: path.parse(p).name,
+      path: p,
+      ext: path.extname(p).slice(1).toLowerCase(),
+      base64: bytes.toString('base64'),
+    }
+  },
+  async saveCover(dataUrl, suggestedName, bookId) {
+    const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/i.exec(
+      String(dataUrl || ''),
+    )
+    if (!m) throw Error('封面图片数据无效')
+    const extName = m[1].toLowerCase() === 'jpeg' ? 'jpg' : 'png'
+    const buf = Buffer.from(m[2], 'base64')
+    if (!buf.length) throw Error('封面图片为空')
+    const safeStem =
+      String(suggestedName || 'cover')
+        .normalize('NFC')
+        .replace(/[\\/:*?"<>|\s]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 60) || 'cover'
+    let targetDir
+    if (projectPath) {
+      targetDir = path.dirname(projectPath)
+    } else {
+      targetDir = path.join(app.getPath('userData'), 'covers')
+      await f.mkdir(targetDir, { recursive: true })
+    }
+    const safeId = String(bookId || '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '')
+      .slice(0, 12)
+    const fileName = projectPath
+      ? safeStem + '-cover.' + extName
+      : safeStem + (safeId ? '-' + safeId : '') + '-cover.' + extName
+    const target = path.join(targetDir, fileName)
+    const tmp = target + '.' + crypto.randomUUID() + '.tmp'
+    try {
+      await f.writeFile(tmp, buf)
+      await f.rename(tmp, target)
+    } finally {
+      await f.rm(tmp, { force: true })
+    }
+    await inspectImage(target)
+    allowed.add(target)
+    return target
+  },
+  async exportCoverImage(dataUrl, suggestedName, format = 'png') {
+    const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/i.exec(
+      String(dataUrl || ''),
+    )
+    if (!m) throw Error('封面图片数据无效')
+    const isJpg = format === 'jpg' || m[1].toLowerCase() === 'jpeg'
+    const extName = isJpg ? 'jpg' : 'png'
+    const { filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: (suggestedName || '图书封面') + '.' + extName,
+      filters: [
+        isJpg
+          ? { name: 'JPEG 图片', extensions: ['jpg', 'jpeg'] }
+          : { name: 'PNG 图片', extensions: ['png'] },
+      ],
+    })
+    if (!filePath) return null
+    const buf = Buffer.from(m[2], 'base64')
+    const tmp = filePath + '.' + crypto.randomUUID() + '.tmp'
+    try {
+      await f.writeFile(tmp, buf)
+      await f.rename(tmp, filePath)
+    } finally {
+      await f.rm(tmp, { force: true })
+    }
+    return filePath
+  },
   async browse(dir, token) {
     const current = ++scanId
     if (!dir) return { count: 0, skipped: 0 }
@@ -612,9 +693,22 @@ app.whenReady().then(() => {
   protocol.handle('moye', async (req) => {
     const url = new URL(req.url),
       p = url.searchParams.get('path'),
+      isRaw = url.hostname === 'raw',
       w = url.hostname === 'large' ? 1400 : url.hostname === 'page' ? 850 : 180
     if (!allowed.has(p)) return new Response(null, { status: 403 })
     try {
+      if (isRaw) {
+        const info = await inspectImage(p)
+        const raw = await f.readFile(p)
+        if (!raw.length) throw Error('坏图')
+        return new Response(raw, {
+          headers: {
+            'Content-Type': rawMimeTypes[info.type] || 'application/octet-stream',
+            'Cache-Control': 'private, max-age=30',
+            'Access-Control-Allow-Origin': '*',
+          },
+        })
+      }
       const stat = await f.stat(p),
         key = JSON.stringify([p, stat.mtimeMs, stat.size, w])
       const cached = thumbs.get(key)
@@ -622,7 +716,11 @@ app.whenReady().then(() => {
         thumbs.delete(key)
         thumbs.set(key, cached)
         return new Response(cached.bytes, {
-          headers: { 'Content-Type': cached.mime, 'Cache-Control': 'private, max-age=30' },
+          headers: {
+            'Content-Type': cached.mime,
+            'Cache-Control': 'private, max-age=30',
+            'Access-Control-Allow-Origin': '*',
+          },
         })
       }
       const mapRef = inflightThumbs
@@ -636,7 +734,11 @@ app.whenReady().then(() => {
           thumbs.delete(key)
           thumbs.set(key, again)
           return new Response(again.bytes, {
-            headers: { 'Content-Type': again.mime, 'Cache-Control': 'private, max-age=30' },
+            headers: {
+              'Content-Type': again.mime,
+              'Cache-Control': 'private, max-age=30',
+              'Access-Control-Allow-Origin': '*',
+            },
           })
         }
         task = buildThumb(p, w)
@@ -652,7 +754,11 @@ app.whenReady().then(() => {
       }
       const entry = await task
       return new Response(entry.bytes, {
-        headers: { 'Content-Type': entry.mime, 'Cache-Control': 'private, max-age=30' },
+        headers: {
+          'Content-Type': entry.mime,
+          'Cache-Control': 'private, max-age=30',
+          'Access-Control-Allow-Origin': '*',
+        },
       })
     } catch {
       return new Response(null, { status: 404 })
