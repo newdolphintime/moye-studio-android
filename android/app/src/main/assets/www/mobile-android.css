@@ -1,0 +1,1095 @@
+/* ==========================================================================
+   墨页 · Android Mobile-First Responsive Layer
+   Activated when <html class="moye-mobile"> is set inside Android WebView
+   ========================================================================== */
+
+html.moye-mobile,
+html.moye-mobile body {
+  height: 100%;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Reclaim bottom nav height while soft keyboard is open so prose stays spacious & never clipped */
+html.moye-mobile.ime-open .mobile-tabbar {
+  display: none !important;
+}
+
+/* ---------- Compact Mobile Topbar ---------- */
+html.moye-mobile header.topbar {
+  height: 44px;
+  padding: 0 10px;
+  gap: 6px;
+}
+
+html.moye-mobile .brand-tag,
+html.moye-mobile .divider,
+html.moye-mobile .tool-sep,
+html.moye-mobile #searchtoggle,
+html.moye-mobile #cover-studio-toggle,
+html.moye-mobile [data-a='newProject'],
+html.moye-mobile [data-a='openProject'],
+html.moye-mobile [data-a='import'],
+html.moye-mobile [data-a='saveAs'] {
+  display: none !important;
+}
+
+html.moye-mobile .brand-name {
+  display: none;
+}
+
+html.moye-mobile .brand .seal {
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+}
+
+html.moye-mobile .doc-meta {
+  gap: 5px;
+}
+
+html.moye-mobile #bookname {
+  max-width: 44vw;
+  font-size: 14px;
+}
+
+/* Compact amber dot instead of wide "已修改" pill so book title stays readable */
+html.moye-mobile #dirty.dirty-pill {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  min-width: 0;
+  font-size: 0;
+  color: transparent;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--warn, #e07a16);
+  box-shadow: 0 0 0 2px var(--warn-bg, rgba(224, 122, 22, 0.2));
+  flex-shrink: 0;
+}
+html.moye-mobile #dirty.dirty-pill::before {
+  display: none;
+}
+
+html.moye-mobile .toolbar {
+  gap: 4px;
+}
+
+html.moye-mobile .btn-tool {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+html.moye-mobile .btn-export {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+html.moye-mobile .mobile-more-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+/* ---------- Hide Desktop Splitters & Desktop Footer ---------- */
+html.moye-mobile .splitter,
+html.moye-mobile footer.statusbar {
+  display: none !important;
+}
+
+/* ---------- Full-Viewport Single-Tab Workspace ---------- */
+html.moye-mobile main#workspace {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+html.moye-mobile main#workspace > aside,
+html.moye-mobile main#workspace > section {
+  display: none !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  flex: 1 1 100% !important;
+  border: 0 !important;
+}
+
+html.moye-mobile body[data-mobile-tab='chapters'] main#workspace > .chapters {
+  display: flex !important;
+}
+html.moye-mobile body[data-mobile-tab='editor'] main#workspace > .editor {
+  display: flex !important;
+}
+html.moye-mobile body[data-mobile-tab='preview'] main#workspace > .preview {
+  display: flex !important;
+}
+html.moye-mobile body[data-mobile-tab='library'] main#workspace > .library {
+  display: flex !important;
+}
+
+/* ---------- Mobile Editor Refinements (Maximize Prose Canvas) ---------- */
+html.moye-mobile .editor-shell {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html.moye-mobile .editor-bar {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html.moye-mobile .editor-bar::-webkit-scrollbar {
+  display: none;
+}
+
+html.moye-mobile .editor-bar h2 {
+  display: none;
+}
+
+html.moye-mobile .editor-bar .history-btns {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+html.moye-mobile .editor-bar .bar-right {
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+html.moye-mobile .editor-bar button,
+html.moye-mobile .editor-bar .chip-check {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+html.moye-mobile .right-click-option {
+  display: none !important;
+}
+
+html.moye-mobile .title-wrap {
+  padding: 0 12px;
+}
+
+html.moye-mobile #ctitle {
+  font-size: 16px;
+  padding: 7px 0;
+}
+
+html.moye-mobile #bodytext,
+html.moye-mobile #source-highlight {
+  padding: 10px 30px 76px 12px;
+}
+
+/* Single ultra-slim 34px footer row — zero wrapping! */
+html.moye-mobile .editor-foot {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 8px;
+  gap: 5px;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html.moye-mobile .editor-foot::-webkit-scrollbar {
+  display: none;
+}
+
+html.moye-mobile .editor-foot .spacer {
+  flex: 1;
+  min-width: 2px;
+}
+
+html.moye-mobile .editor-foot .pos-stat {
+  font-size: 11px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+html.moye-mobile .editor-foot .foot-controls {
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+html.moye-mobile .editor-foot .field-chip {
+  height: 24px;
+  padding: 0 4px;
+}
+
+html.moye-mobile .editor-foot .field-prefix {
+  display: none;
+}
+
+html.moye-mobile #editor-size {
+  height: 24px;
+  padding: 0 3px;
+  font-size: 11px;
+}
+
+html.moye-mobile .editor-foot .highlight-option {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+  gap: 3px;
+}
+
+html.moye-mobile .editor-foot .foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+html.moye-mobile .editor-foot .foot-actions button {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+html.moye-mobile #mobile-insert-mode-btn {
+  padding: 0 9px;
+  font-weight: 500;
+  color: var(--accent-ink);
+  background: var(--accent-tint);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+html.moye-mobile #mobile-insert-mode-btn.active {
+  background: var(--accent, #2463eb);
+  color: var(--accent-fg, #ffffff);
+  box-shadow: 0 1px 4px rgba(36, 99, 235, 0.3);
+}
+
+html.moye-mobile #source-pane.insert-cursor-mode .mv-text,
+html.moye-mobile #source-pane.insert-cursor-mode #bodytext {
+  caret-color: var(--accent, #2463eb);
+}
+
+html.moye-mobile #source-pane.insert-cursor-mode .mv-text:focus {
+  background: color-mix(in srgb, var(--accent, #2463eb) 5%, transparent);
+  border-radius: 6px;
+}
+
+html.moye-mobile .editor-foot [data-a='indentBook'],
+html.moye-mobile .editor-foot [data-a='exportText'],
+html.moye-mobile .editor-foot [data-a='bookpics'] {
+  display: none !important;
+}
+
+/* ---------- Mobile Visual Inline Image Preview Editor ---------- */
+html.moye-mobile #source-pane.visual-mode > #bodytext,
+html.moye-mobile #source-pane.visual-mode > #source-highlight,
+html.moye-mobile #source-pane.visual-mode > #term-rail,
+html.moye-mobile #source-pane.visual-mode > #image-rail {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+}
+
+html.moye-mobile #source-pane > #mobile-visual-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--surface);
+  padding: 12px 14px 128px;
+  display: block;
+  box-sizing: border-box;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.moye-mobile .mv-text-wrap {
+  display: grid;
+  width: 100%;
+  margin: 0 0 8px 0;
+}
+
+html.moye-mobile .mv-text-mirror,
+html.moye-mobile .mv-text {
+  grid-area: 1 / 1 / 2 / 2;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 2px 12px;
+  margin: 0;
+  border: 0;
+  box-shadow: none !important;
+  border-radius: 0;
+  font:
+    var(--source-font-size, 14px)/1.78 var(--font-ui);
+  letter-spacing: 0;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+html.moye-mobile .mv-text-mirror {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  min-height: 44px;
+}
+
+html.moye-mobile .mv-text-wrap:only-of-type .mv-text-mirror {
+  min-height: 220px;
+}
+
+html.moye-mobile .mv-text {
+  height: 100%;
+  min-height: 100%;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  color: var(--ink);
+}
+
+html.moye-mobile .mv-text:focus {
+  outline: none;
+}
+
+html.moye-mobile .mv-text.mv-text-empty {
+  color: var(--ink-3);
+}
+
+/* Petite, zero-overlap "+" Caret Insert Handle (pill inline on blank/end-of-line, petite droplet mid-line) */
+html.moye-mobile #mobile-caret-plus-btn {
+  position: absolute;
+  z-index: 12;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: translateX(-50%);
+  transform-origin: top center;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, opacity 0.14s ease;
+}
+
+/* Inline circular "+" pill for blank lines & end-of-line: centered vertically on the line, ZERO text overlap! */
+html.moye-mobile #mobile-caret-plus-btn[data-mode='pill'] {
+  transform: translate(-50%, -50%);
+  transform-origin: center;
+  align-items: center;
+}
+
+html.moye-mobile #mobile-caret-plus-btn[data-mode='pill']:active {
+  transform: translate(-50%, -50%) scale(0.86);
+}
+
+html.moye-mobile #mobile-caret-plus-btn[data-mode='pill'] .caret-drop-visual {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--accent, #2563eb);
+  box-shadow:
+    0 2px 6px rgba(37, 99, 235, 0.36),
+    0 0 0 1px rgba(255, 255, 255, 0.45);
+  filter: none;
+}
+
+html.moye-mobile #mobile-caret-plus-btn[data-mode='pill'] .caret-drop-bg {
+  display: none;
+}
+
+html.moye-mobile #mobile-caret-plus-btn[data-mode='pill'] .caret-drop-plus {
+  width: 10px;
+  height: 10px;
+  margin-top: 0;
+}
+
+html.moye-mobile #mobile-caret-plus-btn[hidden] {
+  display: none !important;
+}
+
+html.moye-mobile #mobile-caret-plus-btn:active {
+  transform: translateX(-50%) scale(0.86);
+}
+
+html.moye-mobile #mobile-caret-plus-btn.loading {
+  opacity: 0.68;
+  pointer-events: none;
+}
+
+html.moye-mobile #mobile-caret-plus-btn .caret-drop-visual {
+  position: relative;
+  width: 19px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 5px rgba(37, 99, 235, 0.34));
+}
+
+html.moye-mobile #mobile-caret-plus-btn .caret-drop-bg {
+  position: absolute;
+  inset: 0;
+  width: 19px;
+  height: 22px;
+  fill: var(--accent, #2563eb);
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 0.9;
+}
+
+html.moye-mobile #mobile-caret-plus-btn .caret-drop-plus {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+}
+
+html.moye-mobile .mv-img-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--field);
+  box-shadow: var(--shadow-hairline);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+html.moye-mobile .mv-img-card.mv-pulse {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+html.moye-mobile .mv-img-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  object-fit: contain;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+html.moye-mobile .mv-img-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+html.moye-mobile .mv-img-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.moye-mobile .mv-img-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+html.moye-mobile .mv-img-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  border-radius: 999px;
+}
+
+html.moye-mobile .mobile-visual-toggle.active {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+/* Native Album Picker Button replacing raw HTML <select> in mobile library */
+html.moye-mobile .library #dir {
+  display: none !important;
+}
+
+html.moye-mobile .mobile-native-pick-btn {
+  border-style: solid !important;
+  height: 38px !important;
+  font-weight: 500;
+}
+
+html.moye-mobile .mobile-album-picker-btn {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  justify-content: space-between;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-hairline);
+}
+
+html.moye-mobile .mobile-album-picker-btn .chev {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---------- Floating Random-Insert Picture FAB (bottom-right of editor) ---------- */
+html.moye-mobile #source-pane > #mobile-random-pic-fab {
+  position: absolute;
+  inset: auto 14px 14px auto;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent, #2463eb);
+  color: var(--accent-fg, #ffffff);
+  box-shadow:
+    0 6px 18px rgba(36, 99, 235, 0.34),
+    0 2px 6px rgba(0, 0, 0, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 15;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+}
+
+html.moye-mobile #source-pane > #mobile-random-pic-fab:active {
+  transform: scale(0.9);
+  box-shadow: 0 3px 10px rgba(36, 99, 235, 0.28);
+}
+
+html.moye-mobile #source-pane > #mobile-random-pic-fab.loading {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+html.moye-mobile #source-pane > #mobile-random-pic-fab .fab-ic {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Floating One-Tap <p> Wrap Pill (appears above footer when body text is selected) */
+html.moye-mobile #source-pane > #mobile-wrap-p-bar {
+  position: absolute;
+  inset: auto auto 16px 14px;
+  width: auto !important;
+  height: auto !important;
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.16),
+    0 0 0 1px var(--line);
+}
+
+html.moye-mobile #source-pane > #mobile-wrap-p-bar[hidden] {
+  display: none !important;
+}
+
+html.moye-mobile #mobile-wrap-p-btn {
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent, #2463eb);
+  color: var(--accent-fg, #ffffff);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+html.moye-mobile #mobile-wrap-p-btn:active {
+  transform: scale(0.95);
+}
+
+html.moye-mobile .mobile-sel-sub-btn {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+html.moye-mobile .mobile-sel-sub-btn:active {
+  transform: scale(0.95);
+}
+
+html.moye-mobile .mobile-sel-sub-btn[hidden] {
+  display: none !important;
+}
+
+/* Floating Toast Notification */
+.mobile-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 94px;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 70;
+  max-width: 82vw;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(24, 24, 27, 0.88);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.mobile-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ---------- Mobile Chapters Touch Sizing ---------- */
+html.moye-mobile #chaplist button {
+  min-height: 42px;
+  padding: 9px 12px;
+  font-size: 14px;
+}
+
+/* ---------- Mobile System Gallery Grid (3 Columns + Sticky Insert Bar) ---------- */
+html.moye-mobile .library .bar {
+  padding: 0 12px;
+}
+
+html.moye-mobile .library #gallery {
+  padding: 0 6px;
+}
+
+html.moye-mobile .tile {
+  height: 120px;
+  border-radius: 10px;
+}
+
+html.moye-mobile .tile img {
+  height: 86px;
+}
+
+html.moye-mobile .mobile-insert-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
+}
+
+html.moye-mobile .mobile-insert-bar button {
+  height: 38px;
+  font-size: 13px;
+}
+
+html.moye-mobile .mobile-insert-bar .primary {
+  flex: 1;
+}
+
+html.moye-mobile .library .stack {
+  grid-template-columns: 1fr 1fr;
+  padding: 8px 10px;
+}
+
+/* ---------- Mobile Preview (Dark / Warm / Light synced!) ---------- */
+html.moye-mobile #preview-mode {
+  display: none;
+}
+
+html.moye-mobile .preview-stage {
+  padding: 0;
+  background-image: none;
+  background-color: var(--surface);
+}
+
+html.moye-mobile .preview-stage iframe {
+  border-radius: 0;
+  box-shadow: none;
+  background: #ffffff;
+}
+
+html.moye-mobile[data-theme='warm'] .preview-stage,
+html.moye-mobile[data-theme='warm'] .preview-stage iframe {
+  background: #f8f3e8;
+}
+
+html.moye-mobile[data-theme='dark'] .preview-stage,
+html.moye-mobile[data-theme='dark'] .preview-stage iframe {
+  background: #1b1c1f;
+}
+
+html.moye-mobile #mobile-preview-dark-btn.active {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+/* ---------- Mobile Cover Studio Responsive Stack ---------- */
+html.moye-mobile #cover-studio {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+html.moye-mobile .cs-shell,
+html.moye-mobile .cs-body,
+html.moye-mobile .cs-workspace {
+  display: flex !important;
+  flex-direction: column !important;
+  height: auto !important;
+  min-height: 100%;
+}
+
+html.moye-mobile .cs-topbar,
+html.moye-mobile .cs-header {
+  height: auto !important;
+  flex-wrap: wrap !important;
+  padding: 8px 10px !important;
+  gap: 6px !important;
+}
+
+html.moye-mobile .cs-stage,
+html.moye-mobile .cs-preview-pane {
+  order: -1;
+  min-height: 300px;
+  padding: 14px 10px !important;
+}
+
+html.moye-mobile .cs-sidebar,
+html.moye-mobile .cs-inspector,
+html.moye-mobile .cs-stage,
+html.moye-mobile .cs-panel {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  border: 0 !important;
+}
+
+/* ---------- Mobile Bottom Navigation Bar (5 Tabs) ---------- */
+.mobile-tabbar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  height: 48px;
+  padding: 3px 6px;
+  background: var(--page);
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.mobile-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 42px;
+  padding: 3px 2px;
+  border: 0;
+  box-shadow: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.mobile-tab .ic {
+  width: 17px;
+  height: 17px;
+}
+
+.mobile-tab.active {
+  color: var(--accent-ink);
+  background: var(--accent-tint);
+  font-weight: 600;
+}
+
+/* ---------- Mobile Overflow Action Sheet ---------- */
+.mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 16, 20, 0.42);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.mobile-sheet {
+  width: 100%;
+  max-width: 520px;
+  background: var(--surface);
+  border-radius: 18px 18px 0 0;
+  padding: 14px 16px 18px;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+}
+
+.mobile-sheet-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mobile-sheet-grid button {
+  height: 40px;
+  justify-content: flex-start;
+  padding: 0 12px;
+  font-size: 13px;
+  background: var(--field);
+}
+
+.mobile-sheet-themes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.mobile-theme-row {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.mobile-theme-row button {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+}
+
+.mobile-theme-row button.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* ---------- Mobile Drawer & Modal Sizing ---------- */
+html.moye-mobile #image-list {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 54px;
+  height: 55vh !important;
+  max-height: 70vh !important;
+  z-index: 30;
+}
+
+html.moye-mobile dialog {
+  width: 94vw;
+  max-width: 94vw;
+  max-height: 84dvh;
+}
+
+/* ---------- Unified Modern Bottom-Sheet Picker (replaces ALL native Android <select> dialogs) ---------- */
+html.moye-mobile dialog.mobile-select-dialog {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto 0 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+html.moye-mobile dialog.mobile-select-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(2px);
+}
+
+.mobile-select-sheet {
+  width: 100%;
+  max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 24px 24px 0 0;
+  padding: 10px 16px 20px;
+  box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.28);
+  animation: moyeSheetUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes moyeSheetUp {
+  from {
+    transform: translateY(28px);
+    opacity: 0.7;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.mobile-select-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong, var(--line));
+  margin: 0 auto 12px;
+  flex-shrink: 0;
+}
+
+.mobile-select-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.mobile-select-head strong {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mobile-select-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--ink-2);
+  font-size: 13px;
+  justify-content: center;
+}
+
+.mobile-select-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+
+.mobile-select-opt {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 400;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  box-shadow: none;
+  transition: background-color 0.12s ease, transform 0.1s ease;
+}
+
+.mobile-select-opt:active {
+  transform: scale(0.985);
+}
+
+.mobile-select-opt.selected {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.2px var(--accent-ring);
+}
+
+.mobile-select-opt-label {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.mobile-select-opt-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mobile-select-opt.selected .mobile-select-opt-check {
+  background: var(--accent, #2463eb);
+  color: #ffffff;
+}
+
+.mobile-select-opt-check svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

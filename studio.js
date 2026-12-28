@@ -1755,19 +1755,70 @@ actions.splitChapter = async () => {
     status('已拆分为新章 · ' + next.title)
   }
 }
+function toChineseNumber(n) {
+  const num = Math.floor(Number(n))
+  if (!Number.isSafeInteger(num) || num < 0) return String(n)
+  const digits = '零一二三四五六七八九'
+  const units = ['', '十', '百', '千']
+  if (num === 0) return digits[0]
+  const convertSection = (val, hasHigher) => {
+    let out = ''
+    let zero = false
+    for (let i = 3; i >= 0; i--) {
+      const d = Math.floor(val / 10 ** i) % 10
+      if (d === 0) {
+        if (out || (hasHigher && val > 0)) zero = true
+      } else {
+        if (zero) {
+          out += digits[0]
+          zero = false
+        }
+        if (i === 1 && d === 1 && !out && !hasHigher) {
+          out += units[1]
+        } else {
+          out += digits[d] + units[i]
+        }
+      }
+    }
+    return out
+  }
+  const bigUnits = ['', '万', '亿']
+  let rem = num
+  let sectionIdx = 0
+  let result = ''
+  let needZero = false
+  while (rem > 0) {
+    const sec = rem % 10000
+    const higher = Math.floor(rem / 10000) > 0
+    if (sec === 0) {
+      if (result) needZero = true
+    } else {
+      const str = convertSection(sec, higher)
+      const sep = needZero && !result.startsWith(digits[0]) ? digits[0] : ''
+      needZero = false
+      result = str + (bigUnits[sectionIdx] || '') + sep + result
+    }
+    rem = Math.floor(rem / 10000)
+    sectionIdx++
+  }
+  return result
+}
 actions.renumberChapters = async () => {
   const prefix = /^(\s*第\s*)([0-9０-９零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]+)(\s*章)/
   if (!(await modal('按目录顺序重排章号',
     label('起始章号', '<input id="chapter-number-start" type="number" min="1" step="1" value="1" />') +
-    '<p>依照当前目录顺序，对“第 N 章”连续编号。卷名、序章等标题保持原样。整次重排可一步撤销。</p>', '预览'))) return
+    label('序号格式', '<select id="chapter-number-format"><option value="zh">中文序号（第一章、第二章…）</option><option value="num">阿拉伯数字（第1章、第2章…）</option></select>') +
+    '<p>依照当前目录顺序，对“第 N 章”连续编号（默认使用中文序号）。卷名、序章等标题保持原样。整次重排可一步撤销。</p>', '预览'))) return
   const start = Number($('chapter-number-start').value)
+  const useChinese = ($('chapter-number-format')?.value || 'zh') === 'zh'
   if (!Number.isSafeInteger(start) || start < 1 || start + book.chapters.length > Number.MAX_SAFE_INTEGER)
     throw Error('请输入有效的正整数起始章号')
   let number = start
   const changes = []
   const chapters = book.chapters.map(c => {
     if (Book.isVolume(c) || !prefix.test(c.title)) return c
-    const title = c.title.replace(prefix, (_, before, digits, after) => before + number++ + after)
+    const seq = useChinese ? toChineseNumber(number++) : String(number++)
+    const title = c.title.replace(prefix, (_, before, digits, after) => before + seq + after)
     if (title === c.title) return c
     const candidate = { ...c }
     const node = Source.inspect(candidate).heading

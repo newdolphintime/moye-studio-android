@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Moye" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#FAF8F3</item>
+        <item name="android:statusBarColor">#FAF8F3</item>
+        <item name="android:navigationBarColor">#FAF8F3</item>
+        <item name="colorControlActivated">#2563EB</item>
+        <item name="android:textSelectHandle">@drawable/empty_caret_handle</item>
+    </style>
+</resources>

@@ -1,7 +1,138 @@
 'use strict'
 const Book = (() => {
-  const css =
-    'body { font-family: Georgia, "Songti SC", "SimSun", serif; line-height: 1.85; margin: 5%; }\nh1 { text-align: center; font-size: 1.55em; margin: 1.6em 0; }\np { margin: .35em 0; text-indent: 2em; }\nfigure { margin: 1em auto; text-align: center; }\nimg { max-width: 100%; height: auto; }'
+  const css = `@charset "utf-8";
+
+@page {
+  margin: 24px 20px;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family:
+    "Source Han Serif SC",
+    "Source Han Serif CN",
+    "Noto Serif CJK SC",
+    "思源宋体",
+    "Songti SC",
+    "STSong",
+    "SimSun",
+    serif;
+  font-weight: 300;
+  font-size: 1em;
+  line-height: 1.88;
+  letter-spacing: 0.03em;
+  margin: 0 6%;
+  text-align: justify;
+  word-break: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 章节标题：思源宋体轻字重 + 极简底部短线 */
+h1 {
+  font-family:
+    "Source Han Serif SC",
+    "Source Han Serif CN",
+    "Noto Serif CJK SC",
+    "思源宋体",
+    "Songti SC",
+    "STSong",
+    serif;
+  font-weight: 300;
+  font-size: 1.45em;
+  line-height: 1.45;
+  letter-spacing: 0.12em;
+  text-align: center;
+  margin: 2.2em 0 1.8em;
+  padding-bottom: 0.75em;
+  position: relative;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+h1::after {
+  content: "";
+  display: block;
+  width: 2.4em;
+  height: 1px;
+  margin: 0.75em auto 0;
+  background-color: currentColor;
+  opacity: 0.28;
+}
+
+/* 副标题 / 小节标题 */
+h2, h3 {
+  font-weight: 400;
+  font-size: 1.15em;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  margin: 1.8em 0 0.9em;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+/* 正文段落：默认不缩进，用舒适段距呼吸排版 */
+p {
+  margin: 0 0 1.05em;
+  padding: 0;
+  text-indent: 0;
+  orphans: 2;
+  widows: 2;
+}
+
+/* 图文插图：居中、微圆角、防止跨页裁切 */
+figure {
+  margin: 1.5em auto;
+  padding: 0;
+  text-align: center;
+  text-indent: 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+figure img,
+p img,
+img {
+  display: block;
+  max-width: 100%;
+  max-height: 82vh;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 6px;
+}
+
+figcaption {
+  margin-top: 0.6em;
+  font-size: 0.82em;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  opacity: 0.62;
+  text-align: center;
+  text-indent: 0;
+}
+
+/* 引语 / 书信 / 独白 */
+blockquote {
+  margin: 1.3em 0.4em;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 2px solid currentColor;
+  opacity: 0.82;
+  font-size: 0.95em;
+}
+
+/* 分隔线 */
+hr {
+  border: 0;
+  height: 1px;
+  width: 36%;
+  margin: 2em auto;
+  background-color: currentColor;
+  opacity: 0.2;
+}`
   const pattern =
     '^\\s*(?:第[零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟0-9０-９]+[章回节卷部]|序章|楔子|尾声|番外).*?$'
   const id = () => globalThis.crypto.randomUUID()
