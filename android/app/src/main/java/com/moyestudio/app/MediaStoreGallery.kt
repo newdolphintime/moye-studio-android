@@ -4,11 +4,14 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
@@ -23,9 +26,13 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-class MediaStoreGallery(private val context: Context) {
+class MediaStoreGallery(
+    private val context: Context,
+    private val onMediaChanged: (() -> Unit)? = null,
+) {
 
     data class AlbumInfo(
         val id: String,
@@ -46,6 +53,19 @@ class MediaStoreGallery(private val context: Context) {
     data class ServedImage(
         val bytes: ByteArray,
         val mimeType: String,
+    )
+
+    private data class AlbumIndex(
+        val bucketId: String,
+        val versionKey: String,
+        val refs: List<String>,
+        val skipped: Int,
+    )
+
+    private class AlbumRandomPool(
+        val versionKey: String,
+        val shuffledRefs: MutableList<String>,
+        var cursor: Int = 0,
     )
 
     companion object {
@@ -117,10 +137,84 @@ class MediaStoreGallery(private val context: Context) {
     }
 
     private val scanSeq = AtomicLong(0)
+    private val observerGeneration = AtomicLong(1)
+    private val observerRegistered = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val notifyMediaChangedRunnable = Runnable { onMediaChanged?.invoke() }
+
     private val random = SecureRandom()
     private val metaCache = ConcurrentHashMap<String, ImageMeta>()
+    private val badRefs = ConcurrentHashMap.newKeySet<String>()
+    private val albumIndexCache = ConcurrentHashMap<String, AlbumIndex>()
+    private val randomPools = ConcurrentHashMap<String, AlbumRandomPool>()
+    private val poolLock = Any()
+
+    @Volatile
+    private var cachedAlbumsVersionKey: String = ""
+
+    @Volatile
+    private var cachedAlbums: List<AlbumInfo> = emptyList()
+
     private val thumbCache = object : LruCache<String, ServedImage>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ServedImage): Int = value.bytes.size
+    }
+
+    private val mediaObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            onMediaStoreInvalidated()
+        }
+
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            onMediaStoreInvalidated()
+        }
+    }
+
+    init {
+        registerMediaObserver()
+    }
+
+    private fun registerMediaObserver() {
+        if (observerRegistered.compareAndSet(false, true)) {
+            try {
+                context.contentResolver.registerContentObserver(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    true,
+                    mediaObserver,
+                )
+            } catch (_: Throwable) {
+                observerRegistered.set(false)
+            }
+        }
+    }
+
+    private fun onMediaStoreInvalidated() {
+        observerGeneration.incrementAndGet()
+        invalidateIndexCaches()
+        mainHandler.removeCallbacks(notifyMediaChangedRunnable)
+        mainHandler.postDelayed(notifyMediaChangedRunnable, 450)
+    }
+
+    private fun currentMediaVersionKey(): String {
+        val msVer = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                "${MediaStore.getVersion(context)}:${MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL)}"
+            } else {
+                MediaStore.getVersion(context)
+            }
+        } catch (_: Throwable) {
+            "0"
+        }
+        return "$msVer:${observerGeneration.get()}"
+    }
+
+    fun invalidateIndexCaches() {
+        cachedAlbumsVersionKey = ""
+        cachedAlbums = emptyList()
+        albumIndexCache.clear()
+        synchronized(poolLock) {
+            randomPools.clear()
+        }
+        badRefs.clear()
     }
 
     fun stopScan() {
@@ -129,12 +223,29 @@ class MediaStoreGallery(private val context: Context) {
 
     fun clearCaches() {
         scanSeq.incrementAndGet()
+        invalidateIndexCaches()
         metaCache.clear()
         thumbCache.evictAll()
     }
 
-    fun listAlbums(): List<AlbumInfo> {
+    fun close() {
+        mainHandler.removeCallbacks(notifyMediaChangedRunnable)
+        if (observerRegistered.compareAndSet(true, false)) {
+            try {
+                context.contentResolver.unregisterContentObserver(mediaObserver)
+            } catch (_: Throwable) {
+            }
+        }
+        clearCaches()
+    }
+
+    fun listAlbums(forceRefresh: Boolean = false): List<AlbumInfo> {
         if (!hasReadPermission(context)) return emptyList()
+        val versionKey = currentMediaVersionKey()
+        if (!forceRefresh && cachedAlbumsVersionKey == versionKey && cachedAlbums.isNotEmpty()) {
+            return cachedAlbums
+        }
+
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.BUCKET_ID,
@@ -195,12 +306,15 @@ class MediaStoreGallery(private val context: Context) {
             val path = "$ALBUM_PREFIX$bid#${Uri.encode(name)}"
             out.add(AlbumInfo(bid, path, name, cnt, bucketDates[bid] ?: 0L, bucketCovers[bid] ?: ""))
         }
+
+        cachedAlbums = out
+        cachedAlbumsVersionKey = versionKey
         return out
     }
 
-    fun listAlbumsJson(): JSONArray {
+    fun listAlbumsJson(forceRefresh: Boolean = false): JSONArray {
         val arr = JSONArray()
-        for (a in listAlbums()) {
+        for (a in listAlbums(forceRefresh)) {
             arr.put(JSONObject().apply {
                 put("id", a.id)
                 put("path", a.path)
@@ -211,16 +325,30 @@ class MediaStoreGallery(private val context: Context) {
         return arr
     }
 
-    fun browseAlbum(
-        albumPath: String,
-        token: Long,
-        onBatch: (List<String>) -> Unit,
-    ): Pair<Int, Int> {
-        val current = scanSeq.incrementAndGet()
-        if (!hasReadPermission(context)) {
-            throw IllegalStateException("尚未授予系统图库访问权限")
+    private fun getOrBuildAlbumIndex(
+        bucketId: String,
+        cancelToken: Long?,
+        onBatch: ((List<String>) -> Unit)?,
+    ): AlbumIndex {
+        val versionKey = currentMediaVersionKey()
+        val cached = albumIndexCache[bucketId]
+        if (cached != null && cached.versionKey == versionKey) {
+            if (onBatch != null) {
+                var pos = 0
+                val total = cached.refs.size
+                var first = true
+                while (pos < total) {
+                    if (cancelToken != null && cancelToken != scanSeq.get()) break
+                    val chunkSize = if (first) 48 else 256
+                    val end = minOf(pos + chunkSize, total)
+                    onBatch(cached.refs.subList(pos, end).toList())
+                    pos = end
+                    first = false
+                }
+            }
+            return cached
         }
-        val bucketId = parseBucketId(albumPath) ?: ALL_ALBUM_ID
+
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
@@ -234,10 +362,11 @@ class MediaStoreGallery(private val context: Context) {
         }
         val selectionArgs = if (bucketId == ALL_ALBUM_ID) null else arrayOf(bucketId)
 
+        val allRefs = ArrayList<String>(256)
         val batch = ArrayList<String>(128)
-        var count = 0
         var skipped = 0
         var flushedFirst = false
+        var cancelled = false
 
         context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -251,7 +380,10 @@ class MediaStoreGallery(private val context: Context) {
             val colMime = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
 
             while (cursor.moveToNext()) {
-                if (current != scanSeq.get()) break
+                if (cancelToken != null && cancelToken != scanSeq.get()) {
+                    cancelled = true
+                    break
+                }
                 val mime = if (colMime >= 0) cursor.getString(colMime)?.lowercase() else null
                 if (mime != null && mime !in SUPPORTED_MIME) {
                     skipped++
@@ -260,20 +392,43 @@ class MediaStoreGallery(private val context: Context) {
                 val id = cursor.getLong(colId)
                 val name = if (colName >= 0) cursor.getString(colName) else "IMG_$id.jpg"
                 val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                batch.add(encodeRef(contentUri, name))
-                count++
-                val threshold = if (flushedFirst) 128 else 36
-                if (batch.size >= threshold && current == scanSeq.get()) {
-                    onBatch(ArrayList(batch))
-                    batch.clear()
-                    flushedFirst = true
+                val ref = encodeRef(contentUri, name)
+                allRefs.add(ref)
+                if (onBatch != null) {
+                    batch.add(ref)
+                    val threshold = if (flushedFirst) 128 else 36
+                    if (batch.size >= threshold && (cancelToken == null || cancelToken == scanSeq.get())) {
+                        onBatch(ArrayList(batch))
+                        batch.clear()
+                        flushedFirst = true
+                    }
                 }
             }
         }
-        if (batch.isNotEmpty() && current == scanSeq.get()) {
+
+        if (onBatch != null && batch.isNotEmpty() && !cancelled && (cancelToken == null || cancelToken == scanSeq.get())) {
             onBatch(ArrayList(batch))
         }
-        return count to skipped
+
+        val entry = AlbumIndex(bucketId, versionKey, allRefs, skipped)
+        if (!cancelled) {
+            albumIndexCache[bucketId] = entry
+        }
+        return entry
+    }
+
+    fun browseAlbum(
+        albumPath: String,
+        token: Long,
+        onBatch: (List<String>) -> Unit,
+    ): Pair<Int, Int> {
+        val current = scanSeq.incrementAndGet()
+        if (!hasReadPermission(context)) {
+            throw IllegalStateException("尚未授予系统图库访问权限")
+        }
+        val bucketId = parseBucketId(albumPath) ?: ALL_ALBUM_ID
+        val index = getOrBuildAlbumIndex(bucketId, current, onBatch)
+        return index.refs.size to index.skipped
     }
 
     fun openStream(ref: String): InputStream {
@@ -341,7 +496,6 @@ class MediaStoreGallery(private val context: Context) {
         if (w <= 0 || h <= 0) {
             throw IllegalStateException("不支持的媒体格式或文件已损坏：${displayNameOf(ref)}")
         }
-        // Respect EXIF 90/270 rotation for accurate aspect dimensions
         try {
             openStream(ref).use { stream ->
                 val orient = ExifInterface(stream).getAttributeInt(
@@ -377,10 +531,6 @@ class MediaStoreGallery(private val context: Context) {
         return result
     }
 
-    /**
-     * Persists a photo returned by Android's native Photo Picker so references remain valid
-     * even after app restarts (picker URIs may have temporary permissions on Android 13-15).
-     */
     fun persistPickedUri(uri: Uri, displayName: String?): ImageMeta {
         val rawStr = uri.toString()
         val cleanName = (displayName ?: "photo.jpg").replace(Regex("[\\\\/:*?\"<>|#\\s]+"), "_")
@@ -405,44 +555,87 @@ class MediaStoreGallery(private val context: Context) {
         if (!file.exists()) {
             val tmp = File(pickedDir, "${file.name}.tmp")
             tmp.writeBytes(bytes)
-            tmp.renameTo(file)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
         }
         val ref = "${file.absolutePath}#${Uri.encode("$stem.$ext")}"
         return meta(ref)
     }
 
+    private fun shuffleInPlace(list: MutableList<String>) {
+        for (i in list.size - 1 downTo 1) {
+            val j = random.nextInt(i + 1)
+            val tmp = list[i]
+            list[i] = list[j]
+            list[j] = tmp
+        }
+    }
+
+    /**
+     * Picks `count` unused random images from `albumPaths` using the cached album index
+     * and a persistent shuffled unused-photo pool.
+     * Does NOT cancel active gallery browsing (`scanSeq`) and avoids re-scanning MediaStore on every tap.
+     */
     fun plan(albumPaths: List<String>, excluded: Set<String>, count: Int): List<ImageMeta> {
         val picked = mutableListOf<ImageMeta>()
         val seen = HashSet<String>(excluded)
         if (!hasReadPermission(context) || count <= 0) return picked
 
         for (albumPath in albumPaths) {
-            val allRefs = mutableListOf<String>()
-            try {
-                browseAlbum(albumPath, -1L) { chunk -> allRefs.addAll(chunk) }
+            if (picked.size >= count) break
+            val bucketId = parseBucketId(albumPath) ?: ALL_ALBUM_ID
+            val index = try {
+                getOrBuildAlbumIndex(bucketId, cancelToken = null, onBatch = null)
             } catch (_: Throwable) {
                 continue
             }
-            for (i in allRefs.size - 1 downTo 0) {
-                if (picked.size >= count) break
-                val j = random.nextInt(i + 1)
-                val tmp = allRefs[i]
-                allRefs[i] = allRefs[j]
-                allRefs[j] = tmp
-                val candidate = allRefs[i]
-                if (candidate in seen) continue
+            if (index.refs.isEmpty()) continue
+
+            // Draw candidates from the cached shuffled pool; wrap around at most once
+            // in case the user switched projects or cleared excluded items.
+            var wrapped = false
+            while (picked.size < count) {
+                val candidate: String = synchronized(poolLock) {
+                    var pool = randomPools[bucketId]
+                    if (pool == null || pool.versionKey != index.versionKey) {
+                        val copy = ArrayList(index.refs)
+                        shuffleInPlace(copy)
+                        pool = AlbumRandomPool(index.versionKey, copy, 0)
+                        randomPools[bucketId] = pool
+                    }
+
+                    var chosen: String? = null
+                    while (chosen == null) {
+                        if (pool.cursor >= pool.shuffledRefs.size) {
+                            if (wrapped) break
+                            wrapped = true
+                            shuffleInPlace(pool.shuffledRefs)
+                            pool.cursor = 0
+                        }
+                        val nextRef = pool.shuffledRefs[pool.cursor++]
+                        if (nextRef !in seen && nextRef !in badRefs) {
+                            chosen = nextRef
+                        }
+                    }
+                    chosen
+                } ?: break
+
                 val info = try {
                     meta(candidate)
                 } catch (_: Throwable) {
+                    badRefs.add(candidate)
                     continue
                 }
                 if (info.hash !in seen) {
                     picked.add(info)
                     seen.add(info.hash)
                     seen.add(candidate)
+                } else {
+                    seen.add(candidate)
                 }
             }
-            if (picked.size >= count) break
         }
         return picked
     }
@@ -454,7 +647,6 @@ class MediaStoreGallery(private val context: Context) {
         val raw = stripFragment(ref)
         val mime = mimeTypeOf(ref)
 
-        // GIF preserves animation directly for page/large previews
         if (mime == "image/gif" && maxSize >= 800) {
             val bytes = openStream(ref).use { it.readBytes() }
             val served = ServedImage(bytes, "image/gif")
@@ -463,7 +655,6 @@ class MediaStoreGallery(private val context: Context) {
         }
 
         var bitmap: Bitmap? = null
-        // Fast path: Android 10+ OS hardware thumbnailer for grid thumbnails
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && raw.startsWith("content://") && maxSize <= 400) {
             try {
                 bitmap = context.contentResolver.loadThumbnail(Uri.parse(raw), Size(maxSize, maxSize), null)
@@ -510,7 +701,6 @@ class MediaStoreGallery(private val context: Context) {
         }
         var bmp = openStream(ref).use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
 
-        // Apply EXIF rotation
         val orientation = try {
             openStream(ref).use {
                 ExifInterface(it).getAttributeInt(
@@ -535,7 +725,6 @@ class MediaStoreGallery(private val context: Context) {
             bmp = rotated
         }
 
-        // Downscale precisely if still larger than maxSide
         val longest = maxOf(bmp.width, bmp.height)
         if (longest > maxSide) {
             val ratio = maxSide.toFloat() / longest.toFloat()

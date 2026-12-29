@@ -47,12 +47,16 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
+import com.moyestudio.app.db.DraftProjectSummary
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -87,7 +91,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        gallery = MediaStoreGallery(this)
+        gallery = MediaStoreGallery(this) {
+            emitJsEvent("galleryChanged", "null")
+        }
         storage = ProjectStorage(this)
         exporter = EpubExporter(this, gallery, storage)
         bridge = MoyeJsBridge(this, gallery, storage, exporter, lifecycleScope)
@@ -771,6 +777,272 @@ class MainActivity : AppCompatActivity() {
         def.await()
     }
 
+    data class DraftRecoverySelection(
+        val action: String, // "restore" | "later" | "delete"
+        val bookId: String? = null,
+    )
+
+    data class SelectOptionItem(
+        val index: Int,
+        val label: String,
+        val disabled: Boolean = false,
+    )
+
+    suspend fun pickSelectOptionSuspend(
+        title: String,
+        options: List<SelectOptionItem>,
+        selectedIndex: Int,
+    ): Int = withContext(Dispatchers.Main) {
+        if (options.isEmpty()) return@withContext -1
+        val def = CompletableDeferred<Int>()
+        val dp = resources.displayMetrics.density
+        fun d(v: Int): Int = (v * dp).toInt()
+        fun df(v: Float): Float = v * dp
+
+        val theme = currentTheme
+        val sheetBg = when (theme) {
+            "dark" -> Color.parseColor("#191B1F")
+            "warm" -> Color.parseColor("#FAF4E8")
+            else -> Color.parseColor("#FFFFFF")
+        }
+        val itemBg = when (theme) {
+            "dark" -> Color.parseColor("#24272E")
+            "warm" -> Color.parseColor("#F1E8D6")
+            else -> Color.parseColor("#F4F6F9")
+        }
+        val selectedBg = when (theme) {
+            "dark" -> Color.parseColor("#1E3A5F")
+            "warm" -> Color.parseColor("#E6EEF9")
+            else -> Color.parseColor("#EBF2FF")
+        }
+        val accentColor = when (theme) {
+            "dark" -> Color.parseColor("#60A5FA")
+            else -> Color.parseColor("#2563EB")
+        }
+        val accentSolid = Color.parseColor("#2563EB")
+        val primaryInk = when (theme) {
+            "dark" -> Color.parseColor("#F3F4F6")
+            "warm" -> Color.parseColor("#262018")
+            else -> Color.parseColor("#18181B")
+        }
+        val secondaryInk = when (theme) {
+            "dark" -> Color.parseColor("#9CA3AF")
+            "warm" -> Color.parseColor("#786B59")
+            else -> Color.parseColor("#71717A")
+        }
+        val disabledInk = when (theme) {
+            "dark" -> Color.parseColor("#525866")
+            "warm" -> Color.parseColor("#B5A894")
+            else -> Color.parseColor("#A1A1AA")
+        }
+        val handleColor = when (theme) {
+            "dark" -> Color.parseColor("#4B5563")
+            "warm" -> Color.parseColor("#CBBFA8")
+            else -> Color.parseColor("#D4D4D8")
+        }
+        val closeBg = when (theme) {
+            "dark" -> Color.parseColor("#2B2E36")
+            "warm" -> Color.parseColor("#E9DFCC")
+            else -> Color.parseColor("#EFF1F5")
+        }
+        val rippleColor = when (theme) {
+            "dark" -> Color.parseColor("#33FFFFFF")
+            else -> Color.parseColor("#16000000")
+        }
+
+        val dialog = Dialog(this@MainActivity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setCanceledOnTouchOutside(true)
+
+        val finishWith: (Int) -> Unit = { idx ->
+            if (!def.isCompleted) def.complete(idx)
+            if (dialog.isShowing) dialog.dismiss()
+        }
+        dialog.setOnCancelListener {
+            if (!def.isCompleted) def.complete(-1)
+        }
+
+        val sheet = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(sheetBg)
+                cornerRadii = floatArrayOf(df(24f), df(24f), df(24f), df(24f), 0f, 0f, 0f, 0f)
+            }
+            val navPad = if (::rootContainer.isInitialized) rootContainer.paddingBottom else 0
+            setPadding(d(16), d(10), d(16), d(18) + navPad)
+        }
+
+        // Top drag handle bar
+        sheet.addView(
+            View(this@MainActivity).apply {
+                background = GradientDrawable().apply {
+                    setColor(handleColor)
+                    cornerRadius = df(2f)
+                }
+            },
+            LinearLayout.LayoutParams(d(38), d(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = d(14)
+            },
+        )
+
+        // Header
+        val header = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            TextView(this@MainActivity).apply {
+                text = title.ifBlank { "请选择" }
+                textSize = 17f
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(primaryInk)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val closeBtn = TextView(this@MainActivity).apply {
+            text = "✕"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(secondaryInk)
+            val shape = GradientDrawable().apply {
+                setColor(closeBg)
+                cornerRadius = df(16f)
+            }
+            background = RippleDrawable(ColorStateList.valueOf(rippleColor), shape, null)
+            setOnClickListener { finishWith(-1) }
+        }
+        header.addView(closeBtn, LinearLayout.LayoutParams(d(32), d(32)))
+        sheet.addView(
+            header,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = d(12)
+            },
+        )
+
+        val adapter = object : ArrayAdapter<SelectOptionItem>(this@MainActivity, 0, options) {
+            override fun isEnabled(position: Int): Boolean = !options[position].disabled
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val item = options[position]
+                val isSelected = item.index == selectedIndex
+                val wrapper = (convertView as? FrameLayout) ?: FrameLayout(context).apply {
+                    setPadding(0, d(4), 0, d(4))
+                    val row = LinearLayout(context).apply {
+                        id = android.R.id.content
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = d(48)
+                        setPadding(d(15), d(11), d(13), d(11))
+
+                        addView(
+                            TextView(context).apply {
+                                id = android.R.id.text1
+                                textSize = 15f
+                                setLineSpacing(df(2f), 1f)
+                            },
+                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                marginEnd = d(10)
+                            },
+                        )
+                        addView(
+                            TextView(context).apply {
+                                id = android.R.id.icon
+                                text = "✓"
+                                textSize = 12.5f
+                                typeface = Typeface.DEFAULT_BOLD
+                                gravity = Gravity.CENTER
+                                setTextColor(Color.WHITE)
+                            },
+                            LinearLayout.LayoutParams(d(22), d(22)),
+                        )
+                    }
+                    addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }
+
+                val row = wrapper.findViewById<LinearLayout>(android.R.id.content)
+                val labelView = wrapper.findViewById<TextView>(android.R.id.text1)
+                val checkView = wrapper.findViewById<TextView>(android.R.id.icon)
+
+                labelView.text = item.label
+                labelView.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                labelView.setTextColor(
+                    when {
+                        item.disabled -> disabledInk
+                        isSelected -> accentColor
+                        else -> primaryInk
+                    },
+                )
+
+                val shape = GradientDrawable().apply {
+                    setColor(if (isSelected) selectedBg else itemBg)
+                    cornerRadius = df(14f)
+                    if (isSelected) {
+                        setStroke(d(1), accentColor)
+                    }
+                }
+                row.background = if (item.disabled) {
+                    shape
+                } else {
+                    RippleDrawable(ColorStateList.valueOf(rippleColor), shape, null)
+                }
+                row.alpha = if (item.disabled) 0.55f else 1f
+
+                if (isSelected) {
+                    checkView.visibility = View.VISIBLE
+                    checkView.background = GradientDrawable().apply {
+                        setColor(accentSolid)
+                        cornerRadius = df(11f)
+                    }
+                } else {
+                    checkView.visibility = View.INVISIBLE
+                    checkView.background = null
+                }
+
+                row.isEnabled = !item.disabled
+                row.setOnClickListener {
+                    if (!item.disabled) {
+                        performHaptic("tap")
+                        finishWith(item.index)
+                    }
+                }
+                return wrapper
+            }
+        }
+
+        val maxListH = (resources.displayMetrics.heightPixels * 0.56f).toInt()
+        val estListH = maxOf(d(64), options.size * d(58) + d(8))
+        val listView = ListView(this@MainActivity).apply {
+            this.adapter = adapter
+            divider = null
+            dividerHeight = 0
+            isVerticalScrollBarEnabled = false
+            selector = ColorDrawable(Color.TRANSPARENT)
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            if (selectedIndex in options.indices) {
+                setSelection(selectedIndex)
+            }
+        }
+        sheet.addView(
+            listView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, minOf(maxListH, estListH)),
+        )
+
+        dialog.setContentView(sheet)
+        dialog.window?.apply {
+            decorView.setPadding(0, 0, 0, 0)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setDimAmount(0.54f)
+        }
+        hideSoftKeyboard()
+        dialog.show()
+        def.await()
+    }
+
     suspend fun confirmDraftRecoverySuspend(title: String): Int = showModernActionSheet(
         title = "发现未保存的工程草稿",
         message = "「$title」上次尚未保存，是否恢复继续编辑？",
@@ -781,6 +1053,217 @@ class MainActivity : AppCompatActivity() {
         ),
         cancelResult = 1,
     )
+
+    suspend fun pickDraftRecoverySuspend(drafts: List<DraftProjectSummary>): DraftRecoverySelection {
+        if (drafts.isEmpty()) return DraftRecoverySelection("later", null)
+        val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+        if (drafts.size == 1) {
+            val d = drafts.first()
+            val timeStr = fmt.format(Date(d.updatedAt))
+            val choice = showModernActionSheet(
+                title = "发现未保存的工程草稿",
+                message = "「${d.title}」 · ${d.chapterCount} 章 · 约 ${String.format("%,d", d.totalChars)} 字\n上次编辑：$timeStr\n选择「稍后处理」将保留草稿，不会因打开其他工程而丢失。",
+                actions = listOf(
+                    SheetAction("恢复编辑", 0, "primary"),
+                    SheetAction("稍后处理（保留草稿）", 1, "neutral"),
+                    SheetAction("删除此草稿", 2, "danger"),
+                ),
+                cancelResult = 1,
+            )
+            return when (choice) {
+                0 -> DraftRecoverySelection("restore", d.bookId)
+                2 -> DraftRecoverySelection("delete", d.bookId)
+                else -> DraftRecoverySelection("later", null)
+            }
+        }
+
+        return withContext(Dispatchers.Main) {
+            val def = CompletableDeferred<DraftRecoverySelection>()
+            val dp = resources.displayMetrics.density
+            fun d(v: Int): Int = (v * dp).toInt()
+            fun df(v: Float): Float = v * dp
+
+            val theme = currentTheme
+            val sheetBg = when (theme) {
+                "dark" -> Color.parseColor("#191B1F")
+                "warm" -> Color.parseColor("#FAF4E8")
+                else -> Color.parseColor("#FFFFFF")
+            }
+            val cardBg = when (theme) {
+                "dark" -> Color.parseColor("#24272E")
+                "warm" -> Color.parseColor("#F1E8D6")
+                else -> Color.parseColor("#F4F6F9")
+            }
+            val neutralBg = when (theme) {
+                "dark" -> Color.parseColor("#262930")
+                "warm" -> Color.parseColor("#EFE6D4")
+                else -> Color.parseColor("#F2F4F7")
+            }
+            val primaryInk = when (theme) {
+                "dark" -> Color.parseColor("#F3F4F6")
+                "warm" -> Color.parseColor("#262018")
+                else -> Color.parseColor("#18181B")
+            }
+            val secondaryInk = when (theme) {
+                "dark" -> Color.parseColor("#9CA3AF")
+                "warm" -> Color.parseColor("#786B59")
+                else -> Color.parseColor("#71717A")
+            }
+            val handleColor = when (theme) {
+                "dark" -> Color.parseColor("#4B5563")
+                "warm" -> Color.parseColor("#CBBFA8")
+                else -> Color.parseColor("#D4D4D8")
+            }
+            val rippleColor = when (theme) {
+                "dark" -> Color.parseColor("#33FFFFFF")
+                else -> Color.parseColor("#16000000")
+            }
+
+            val dialog = Dialog(this@MainActivity)
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            dialog.setCanceledOnTouchOutside(true)
+
+            val finishWith: (DraftRecoverySelection) -> Unit = { sel ->
+                if (!def.isCompleted) def.complete(sel)
+                if (dialog.isShowing) dialog.dismiss()
+            }
+            dialog.setOnCancelListener {
+                if (!def.isCompleted) def.complete(DraftRecoverySelection("later", null))
+            }
+
+            val sheet = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(sheetBg)
+                    cornerRadii = floatArrayOf(df(24f), df(24f), df(24f), df(24f), 0f, 0f, 0f, 0f)
+                }
+                val navPad = if (::rootContainer.isInitialized) rootContainer.paddingBottom else 0
+                setPadding(d(18), d(10), d(18), d(18) + navPad)
+            }
+
+            sheet.addView(
+                View(this@MainActivity).apply {
+                    background = GradientDrawable().apply {
+                        setColor(handleColor)
+                        cornerRadius = df(2f)
+                    }
+                },
+                LinearLayout.LayoutParams(d(38), d(4)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = d(14)
+                },
+            )
+
+            sheet.addView(TextView(this@MainActivity).apply {
+                text = "发现 ${drafts.size} 份未保存草稿"
+                textSize = 18f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(primaryInk)
+            })
+
+            sheet.addView(TextView(this@MainActivity).apply {
+                text = "每本书均独立保存草稿，点击可恢复编辑，稍后处理不会丢失。"
+                textSize = 13f
+                setTextColor(secondaryInk)
+                setPadding(0, d(4), 0, d(12))
+            })
+
+            val adapter = object : ArrayAdapter<DraftProjectSummary>(this@MainActivity, 0, drafts) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val item = drafts[position]
+                    val wrapper = (convertView as? FrameLayout) ?: FrameLayout(context).apply {
+                        setPadding(0, d(4), 0, d(4))
+                        val card = LinearLayout(context).apply {
+                            id = android.R.id.content
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(d(14), d(12), d(14), d(12))
+                            val cardShape = GradientDrawable().apply {
+                                setColor(cardBg)
+                                cornerRadius = df(14f)
+                            }
+                            background = RippleDrawable(ColorStateList.valueOf(rippleColor), cardShape, null)
+
+                            val col = LinearLayout(context).apply {
+                                orientation = LinearLayout.VERTICAL
+                                addView(TextView(context).apply {
+                                    id = android.R.id.text1
+                                    textSize = 15f
+                                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                                    maxLines = 1
+                                    ellipsize = TextUtils.TruncateAt.END
+                                    setTextColor(primaryInk)
+                                })
+                                addView(TextView(context).apply {
+                                    id = android.R.id.text2
+                                    textSize = 12f
+                                    setTextColor(secondaryInk)
+                                    setPadding(0, d(3), 0, 0)
+                                })
+                            }
+                            addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                            addView(TextView(context).apply {
+                                text = "恢复 ›"
+                                textSize = 13f
+                                typeface = Typeface.DEFAULT_BOLD
+                                setTextColor(Color.parseColor("#2563EB"))
+                                setPadding(d(8), 0, 0, 0)
+                            })
+                        }
+                        addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                    }
+                    val card = wrapper.findViewById<LinearLayout>(android.R.id.content)
+                    wrapper.findViewById<TextView>(android.R.id.text1).text = item.title
+                    wrapper.findViewById<TextView>(android.R.id.text2).text =
+                        "${item.chapterCount} 章 · 约 ${String.format("%,d", item.totalChars)} 字 · ${fmt.format(Date(item.updatedAt))}"
+                    card.setOnClickListener {
+                        finishWith(DraftRecoverySelection("restore", item.bookId))
+                    }
+                    return wrapper
+                }
+            }
+
+            val maxListH = (resources.displayMetrics.heightPixels * 0.45f).toInt()
+            val estListH = maxOf(d(96), drafts.size * d(74) + d(8))
+            sheet.addView(
+                ListView(this@MainActivity).apply {
+                    this.adapter = adapter
+                    divider = null
+                    dividerHeight = 0
+                    selector = ColorDrawable(Color.TRANSPARENT)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, minOf(maxListH, estListH)).apply {
+                    bottomMargin = d(12)
+                },
+            )
+
+            val laterBtn = TextView(this@MainActivity).apply {
+                text = "稍后处理（保留全部草稿）"
+                textSize = 14.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                setTextColor(primaryInk)
+                val shape = GradientDrawable().apply {
+                    setColor(neutralBg)
+                    cornerRadius = df(14f)
+                }
+                background = RippleDrawable(ColorStateList.valueOf(rippleColor), shape, null)
+                setOnClickListener { finishWith(DraftRecoverySelection("later", null)) }
+            }
+            sheet.addView(laterBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(46)))
+
+            dialog.setContentView(sheet)
+            dialog.window?.apply {
+                decorView.setPadding(0, 0, 0, 0)
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setGravity(Gravity.BOTTOM)
+                setDimAmount(0.58f)
+            }
+            dialog.show()
+            def.await()
+        }
+    }
 
     suspend fun unsavedChoiceDialogSuspend(): Int = showModernActionSheet(
         title = "当前工程有未保存的修改",
@@ -902,8 +1385,15 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread { finish() }
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (::bridge.isInitialized && bridge.modified) {
+            emitJsEvent("flushDraft", "null")
+        }
+    }
+
     override fun onDestroy() {
-        gallery.clearCaches()
+        gallery.close()
         super.onDestroy()
     }
 }

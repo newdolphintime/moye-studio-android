@@ -30,10 +30,12 @@ for (const name of files) {
       "const imageURL = (p, size = 'thumb') =>\n  window.__MOYE_ANDROID_IMAGE_URL__\n    ? window.__MOYE_ANDROID_IMAGE_URL__(p, size)\n    : 'moye://' + size + '/asset?path=' + encodeURIComponent(p)",
     )
     if (replacedUrl === content) throw new Error('Failed to patch imageURL in studio.js')
-    content = replacedUrl.replace(
+    const replacedCsp = replacedUrl.replace(
       "img-src moye:; style-src &apos;unsafe-inline&apos;",
-      "img-src moye: https://appassets.androidplatform.net data:; style-src &apos;unsafe-inline&apos;",
+      "img-src moye: https://appassets.androidplatform.net data:; font-src https://appassets.androidplatform.net data:; style-src &apos;unsafe-inline&apos;",
     )
+    if (replacedCsp === replacedUrl) throw new Error('Failed to patch preview CSP (font-src/img-src) in studio.js')
+    content = replacedCsp
   }
   fs.writeFileSync(path.join(dest, name), content, 'utf8')
 }

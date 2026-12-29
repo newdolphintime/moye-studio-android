@@ -46,14 +46,34 @@ function resetHistory() {
   updateHistoryButtons()
 }
 function recordChapters(input) {
+  const now = Date.now()
+  if (
+    (input === 'body' || input === 'title') &&
+    priorChapters &&
+    priorChapters.chapters.length === book.chapters.length &&
+    typingGroup?.field === input &&
+    typingGroup.chapter === chapter().id &&
+    now - typingGroup.time <= 750
+  ) {
+    const cur = chapter()
+    const old = priorChapters.chapters[ci]
+    if (old && old.id === cur.id && old.kind === cur.kind && old.source === cur.source && old.title === cur.title && old.text === cur.text) {
+      return
+    }
+    priorChapters.chapters[ci] = { ...cur }
+    priorChapters.ci = ci
+    typingGroup.time = now
+    redoStack.length = 0
+    updateHistoryButtons()
+    return
+  }
   const next = chapterSnapshot()
-  const changed = next.chapters.length !== priorChapters.chapters.length ||
+  const changed = !priorChapters || next.chapters.length !== priorChapters.chapters.length ||
     next.chapters.some((c, i) => {
       const old = priorChapters.chapters[i]
       return old.id !== c.id || old.kind !== c.kind || old.source !== c.source || old.title !== c.title || old.text !== c.text
     })
   if (!changed) return
-  const now = Date.now()
   if (!input || typingGroup?.field !== input || typingGroup.chapter !== chapter().id || now - typingGroup.time > 750) {
     undoStack.push(priorChapters)
     if (undoStack.length > 60) undoStack.shift()
@@ -64,6 +84,7 @@ function recordChapters(input) {
   updateHistoryButtons()
 }
 function travelHistory(redo) {
+  window.__moyeFlushPendingEdits?.()
   const from = redo ? redoStack : undoStack
   if (!from.length || busy) return
   const current = chapterSnapshot()
@@ -84,15 +105,186 @@ function travelHistory(redo) {
   updateHistoryButtons()
   $('bodytext').focus()
 }
+let syncedDraftBookId = ''
+let draftMetaDirty = true
+let draftStructureDirty = true
+const dirtyDraftChapterIds = new Set()
+let knownDraftChapterIds = new Set()
+let lastSyncedChapterRefs = new Map()
+let draftInFlight = false
+let draftPendingAgain = false
+
+function resetDraftTracking(seededFromRoom = false) {
+  clearTimeout(draftTimer)
+  draftTimer = null
+  dirtyDraftChapterIds.clear()
+  if (seededFromRoom && book?.id) {
+    syncedDraftBookId = book.id
+    draftMetaDirty = false
+    draftStructureDirty = false
+    knownDraftChapterIds = new Set(book.chapters.map((c) => c.id))
+    lastSyncedChapterRefs = new Map(
+      book.chapters.map((c) => [
+        c.id,
+        { title: c.title, kind: c.kind, text: c.text, source: c.source, pictures: c.pictures },
+      ]),
+    )
+  } else {
+    syncedDraftBookId = ''
+    draftMetaDirty = true
+    draftStructureDirty = true
+    knownDraftChapterIds = new Set()
+    lastSyncedChapterRefs = new Map()
+  }
+}
+
+function noteDraftChange(input) {
+  if (input === 'body' || input === 'title') {
+    const cur = chapter()
+    if (cur?.id) dirtyDraftChapterIds.add(cur.id)
+  } else {
+    draftMetaDirty = true
+    draftStructureDirty = true
+    const cur = chapter()
+    if (cur?.id) dirtyDraftChapterIds.add(cur.id)
+  }
+}
+
+function buildEditorState() {
+  const editor = $('bodytext')
+  return {
+    chapterId: chapter().id,
+    directory: book.dirs[dirIndex]?.path,
+    start: editor.selectionStart,
+    end: editor.selectionEnd,
+    direction: editor.selectionDirection,
+    scrollTop: editor.scrollTop,
+  }
+}
+
+function buildBookMetaWithoutChapters() {
+  const meta = {}
+  for (const [k, v] of Object.entries(book)) {
+    if (k !== 'chapters') meta[k] = v
+  }
+  return meta
+}
+
+async function flushDraftNow() {
+  clearTimeout(draftTimer)
+  draftTimer = null
+  window.__moyeFlushPendingEdits?.()
+  if (!dirty) return
+  if (draftInFlight) {
+    draftPendingAgain = true
+    return
+  }
+  draftInFlight = true
+  try {
+    if (typeof studioAPI.draftDelta !== 'function') {
+      await studioAPI.draft(projectSnapshot())
+      return
+    }
+    const buildDelta = (forceFull) => {
+      const needsFull = forceFull || syncedDraftBookId !== book.id
+      const currentIds = new Set()
+      const changedChapters = []
+      for (const c of book.chapters) {
+        currentIds.add(c.id)
+        if (needsFull) {
+          changedChapters.push(c)
+          continue
+        }
+        const prev = lastSyncedChapterRefs.get(c.id)
+        if (
+          !prev ||
+          dirtyDraftChapterIds.has(c.id) ||
+          prev.title !== c.title ||
+          prev.kind !== c.kind ||
+          prev.text !== c.text ||
+          prev.source !== c.source ||
+          prev.pictures !== c.pictures
+        ) {
+          changedChapters.push(c)
+        }
+      }
+      const deletedChapterIds = []
+      if (!needsFull) {
+        for (const oldId of knownDraftChapterIds) {
+          if (!currentIds.has(oldId)) deletedChapterIds.push(oldId)
+        }
+      }
+      const delta = {
+        bookId: book.id,
+        fullSync: needsFull,
+        editorState: buildEditorState(),
+      }
+      if (needsFull || draftMetaDirty) {
+        delta.meta = buildBookMetaWithoutChapters()
+      }
+      if (needsFull || draftStructureDirty || deletedChapterIds.length > 0 || currentIds.size !== knownDraftChapterIds.size) {
+        delta.chapterOrder = book.chapters.map((c) => c.id)
+      }
+      if (changedChapters.length > 0) {
+        delta.chapters = changedChapters
+      }
+      if (deletedChapterIds.length > 0) {
+        delta.deletedChapterIds = deletedChapterIds
+      }
+      return { delta, currentIds, changedChapters }
+    }
+
+    let attempt = buildDelta(false)
+    let ok = await studioAPI.draftDelta(attempt.delta)
+    if (ok === false) {
+      attempt = buildDelta(true)
+      await studioAPI.draftDelta(attempt.delta)
+    }
+    syncedDraftBookId = book.id
+    draftMetaDirty = false
+    draftStructureDirty = false
+    dirtyDraftChapterIds.clear()
+    knownDraftChapterIds = attempt.currentIds
+    for (const c of attempt.changedChapters) {
+      lastSyncedChapterRefs.set(c.id, {
+        title: c.title,
+        kind: c.kind,
+        text: c.text,
+        source: c.source,
+        pictures: c.pictures,
+      })
+    }
+    for (const oldId of [...lastSyncedChapterRefs.keys()]) {
+      if (!attempt.currentIds.has(oldId)) lastSyncedChapterRefs.delete(oldId)
+    }
+  } catch (e) {
+    status('恢复草稿保存失败：' + e.message)
+  } finally {
+    draftInFlight = false
+    if (draftPendingAgain) {
+      draftPendingAgain = false
+      if (dirty) scheduleDraft()
+    }
+  }
+}
+
 function scheduleDraft() {
   if (draftTimer) return
-  draftTimer = setTimeout(async () => {
+  draftTimer = setTimeout(() => {
     draftTimer = null
-    if (!dirty) return
-    try { await studioAPI.draft(projectSnapshot()) }
-    catch (e) { status('恢复草稿保存失败：' + e.message) }
+    flushDraftNow()
   }, 1500)
 }
+studioAPI.onflushDraft?.(() => {
+  window.__moyeFlushPendingEdits?.()
+  if (dirty) flushDraftNow()
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    window.__moyeFlushPendingEdits?.()
+    if (dirty) flushDraftNow()
+  }
+})
 function mark(v = true, input) {
   if (v) {
     if (!protectedTextIntact(book.chapters)) {
@@ -105,8 +297,13 @@ function mark(v = true, input) {
       status('文本保护已阻止删除或替换原有文字，可先关闭本章的文本保护')
       return false
     }
-    rememberPictures()
+    if (input === 'body' || input === 'title') {
+      rememberChapterPictures(chapter())
+    } else {
+      rememberPictures()
+    }
     recordChapters(input)
+    noteDraftChange(input)
     scheduleDraft()
     editRevision++
     document.dispatchEvent(new Event('bookchange'))
@@ -188,6 +385,28 @@ function rebuildHistoryIndex() {
     if (entry?.pic?.path) historyPaths.add(entry.pic.path)
     if (entry?.pic?.hash) historyHashes.add(entry.pic.hash)
   }
+}
+function rememberChapterPictures(c) {
+  if (!c?.pictures?.length) return
+  let changed = false
+  const history = book.pictureHistory || (book.pictureHistory = [])
+  let byPath
+  for (const pic of c.pictures) {
+    if (!pic?.path) continue
+    if (historyPaths.has(pic.path) && (!pic.hash || historyHashes.has(pic.hash))) continue
+    if (!byPath) byPath = new Map(history.map((entry) => [entry.pic.path, entry]))
+    const old = byPath.get(pic.path)
+    const next = { chapterId: c.id, title: c.title, pic: { ...old?.pic, ...pic } }
+    if (old) Object.assign(old, next)
+    else {
+      history.push(next)
+      byPath.set(pic.path, next)
+    }
+    historyPaths.add(pic.path)
+    if (pic.hash) historyHashes.add(pic.hash)
+    changed = true
+  }
+  if (changed) draftMetaDirty = true
 }
 function rememberPictures() {
   const history = new Map((book.pictureHistory || []).map(entry => [entry.pic.path, entry]))
@@ -298,9 +517,35 @@ function applyChapterFilter() {
     children[i].hidden = !!kw && !title.includes(kw)
   }
 }
-function syncChapterMeta() {
+function syncChapterMeta(onlyCurrent = false) {
   const list = $('chaplist')
   if (!list || list.children.length !== book.chapters.length) return
+  if (onlyCurrent) {
+    const c = book.chapters[ci]
+    const btn = list.children[ci]
+    if (!c || !btn) return
+    const isVol = Book.isVolume(c)
+    const title = c.title || (isVol ? '未命名卷' : '未命名章节')
+    const nameEl = btn.querySelector('.chap-name')
+    if (nameEl && nameEl.textContent !== title) {
+      nameEl.textContent = title
+      btn.title = title
+    }
+    const count = c.pictures.length
+    let badge = btn.querySelector('.chap-pic-badge')
+    if (count > 0) {
+      if (!badge) {
+        badge = document.createElement('span')
+        badge.className = 'chap-pic-badge'
+        btn.insertBefore(badge, btn.querySelector('.peach-flower'))
+      }
+      const text = count + '图'
+      if (badge.textContent !== text) badge.textContent = text
+    } else if (badge) {
+      badge.remove()
+    }
+    return
+  }
   const normalCount = book.chapters.filter((c) => !Book.isVolume(c)).length
   const pad = String(Math.max(1, normalCount)).length
   let inVolume = false,
@@ -392,6 +637,7 @@ function chapterList() {
   refreshChapterBatchBar()
 }
 function selectChapter(i, at = 0) {
+  window.__moyeFlushPendingEdits?.()
   ci = i
   typingGroup = null
   if (priorChapters?.chapters[i]?.id === chapter().id) priorChapters.ci = i
@@ -689,12 +935,41 @@ $('bodytext').addEventListener('click', (event) => {
   const alignment = event.detail ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : 0.5
   scrollPreviewTo(editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd, alignment)
 })
-$('bodytext').oninput = () => {
-  Source.update(chapter(), $('bodytext').value)
-  $('ctitle').value = chapter().title
-  syncChapterMeta()
-  rebuildUsed()
-  paintGallery()
+let bodyComposing = false
+let bodyInputTimer = null
+let pendingBodyParse = false
+
+function picturesSignature(pics) {
+  if (!pics?.length) return ''
+  let out = String(pics.length)
+  for (let i = 0; i < pics.length; i++) {
+    out += '|' + pics[i].path + '#' + (pics[i].hash || '')
+  }
+  return out
+}
+
+function commitBodyInput() {
+  if (bodyInputTimer) {
+    clearTimeout(bodyInputTimer)
+    bodyInputTimer = null
+  }
+  pendingBodyParse = false
+  const c = chapter()
+  if (!c) return
+  const val = $('bodytext').value
+  if (c.source === val) return
+  const prevTitle = c.title
+  const prevPicsSig = picturesSignature(c.pictures)
+  Source.update(c, val)
+  const nextPicsSig = picturesSignature(c.pictures)
+  if ($('ctitle').value !== c.title) $('ctitle').value = c.title
+  if (prevTitle !== c.title || prevPicsSig !== nextPicsSig) {
+    syncChapterMeta(true)
+  }
+  if (prevPicsSig !== nextPicsSig) {
+    rebuildUsed()
+    paintGallery()
+  }
   cursor()
   mark(true, 'body')
   clearTimeout(paintTimer)
@@ -724,7 +999,44 @@ $('bodytext').oninput = () => {
     }
     rebuildUsed()
     paintGallery()
-  }, 100)
+  }, 140)
+}
+
+window.__moyeCommitBodyInput = commitBodyInput
+window.__moyeFlushPendingEdits = () => {
+  window.__moyeFlushVisualInput?.()
+  if (pendingBodyParse || bodyInputTimer) {
+    commitBodyInput()
+  }
+}
+
+$('bodytext').addEventListener('compositionstart', () => {
+  bodyComposing = true
+})
+$('bodytext').addEventListener('compositionend', () => {
+  bodyComposing = false
+  commitBodyInput()
+})
+$('bodytext').addEventListener('blur', () => {
+  if (pendingBodyParse || bodyInputTimer) commitBodyInput()
+})
+
+$('bodytext').oninput = (event) => {
+  if (bodyComposing || event?.isComposing) return
+  const val = $('bodytext').value
+  // Defer heavy HTML parsing on large chapters during rapid typing to keep 60fps
+  if (val.length >= 6000) {
+    pendingBodyParse = true
+    if (!dirty) {
+      dirty = true
+      studioAPI.dirty(true)
+      $('dirty').textContent = '已修改'
+    }
+    clearTimeout(bodyInputTimer)
+    bodyInputTimer = setTimeout(commitBodyInput, 120)
+    return
+  }
+  commitBodyInput()
 }
 function normalizeDir(p) {
   return String(p || '').replace(/[\\/]+$/, '')
@@ -959,6 +1271,9 @@ function createTile(p) {
 }
 const TILE_ROW_H = 126
 function paintGallery() {
+  const libPanel = document.querySelector('.library')
+  if (libPanel?.hidden) return
+  if (document.body.dataset.mobileTab && document.body.dataset.mobileTab !== 'library') return
   const el = $('tiles'), g = $('gallery')
   const first = Math.max(0, Math.floor(g.scrollTop / TILE_ROW_H) - 1) * 2
   const count = 2 * (Math.ceil(g.clientHeight / TILE_ROW_H) + 3)
@@ -1238,6 +1553,7 @@ actions.deletePicture = () => {
 }
 async function run(fn) {
   if (busy) return
+  window.__moyeFlushPendingEdits?.()
   busy = true
   $('status-dot')?.classList.add('busy')
   try {
@@ -1255,12 +1571,16 @@ document
   .querySelectorAll('[data-a]')
   .forEach((b) => (b.onclick = () => run(actions[b.dataset.a])))
 async function switchProject(load, message) {
+  window.__moyeFlushPendingEdits?.()
   if (!(await askDiscard())) return
   const next = await load()
   if (!next) return
-  restoreProject(next, message)
+  restoreProject(next, message, typeof studioAPI.draftDelta === 'function')
 }
-function restoreProject(next, message) {
+function restoreProject(next, message, seededFromRoom = false) {
+  clearTimeout(bodyInputTimer)
+  bodyInputTimer = null
+  pendingBodyParse = false
   clearTimeout(draftTimer)
   draftTimer = null
   clearTimeout(paintTimer)
@@ -1284,6 +1604,7 @@ function restoreProject(next, message) {
   mark(false)
   render()
   resetHistory()
+  resetDraftTracking(seededFromRoom)
   const editor = $('bodytext')
   editor.setSelectionRange(view.start || 0, view.end || 0, view.direction || 'none')
   editor.scrollTop = view.scrollTop || 0
@@ -1293,23 +1614,17 @@ function restoreProject(next, message) {
 actions.newProject = () => switchProject(studioAPI.createProject, '已新建小说工程')
 actions.openProject = () => switchProject(studioAPI.open, '已打开小说工程')
 function projectSnapshot() {
-  const editor = $('bodytext')
-  const editorState = {
-    chapterId: chapter().id,
-    directory: book.dirs[dirIndex]?.path,
-    start: editor.selectionStart,
-    end: editor.selectionEnd,
-    direction: editor.selectionDirection,
-    scrollTop: editor.scrollTop,
-  }
-  return { ...book, editorState }
+  window.__moyeFlushPendingEdits?.()
+  return { ...book, editorState: buildEditorState() }
 }
 async function save(as = false) {
+  window.__moyeFlushPendingEdits?.()
   const revision = editRevision
   if (await studioAPI.save(projectSnapshot(), as)) {
     if (editRevision === revision) {
       mark(false)
-      await studioAPI.clearDraft()
+      resetDraftTracking(true)
+      await studioAPI.clearDraft(book.id)
     }
     status(dirty ? '工程已保存，另有新修改' : '工程已保存')
     return !dirty
@@ -1322,6 +1637,7 @@ studioAPI.oncloseRequested(() => {
     return
   }
   run(async () => {
+    window.__moyeFlushPendingEdits?.()
     let discard = false
     if (dirty) {
       const choice = await studioAPI.unsavedChoice()
@@ -1329,7 +1645,7 @@ studioAPI.oncloseRequested(() => {
       if (choice === 0 && !(await save())) return
       discard = choice === 1
     }
-    await studioAPI.finishClose(discard)
+    await studioAPI.finishClose(discard, book.id)
   })
 })
 actions.save = () => save()
@@ -2248,6 +2564,10 @@ actions.auto = async () => {
   status('已插入 ' + plan.length + ' 张图片')
 }
 actions.export = async () => {
+  window.__moyeFlushPendingEdits?.()
+  const checkNote = window.__MOYE_ANDROID__
+    ? '原生结构与 XML 自检（未执行 EPUBCheck）'
+    : 'EPUBCheck 校验'
   const promise = modal(
     '导出 EPUB',
     label(
@@ -2258,7 +2578,9 @@ actions.export = async () => {
       book.chapters.length +
       ' 章 · ' +
       used.size +
-      ' 张正文插图 · EPUBCheck 校验</p>',
+      ' 张正文插图 · ' +
+      checkNote +
+      '</p>',
     '选择保存位置',
   )
   const output = $('estimate'), quality = $('quality')
@@ -2291,14 +2613,21 @@ actions.export = async () => {
     }
   const result = await studioAPI.export(book, $('quality').value === 'compact')
   if (result) {
-    status('已导出 · EPUBCheck 校验通过')
+    const epubCheckRan = result.epubCheckRan !== false
+    const checkBanner = epubCheckRan
+      ? 'EPUBCheck 校验通过'
+      : 'EPUB 打包完成，尚未执行 EPUBCheck' +
+        (result.structuralCheckPassed === false ? '（原生结构自检发现异常，请查看详情）' : '')
+    status(epubCheckRan ? '已导出 · EPUBCheck 校验通过' : 'EPUB 打包完成，尚未执行 EPUBCheck')
     await note(
       '导出完成',
       result.target +
         '\n' +
         (result.size / 1048576).toFixed(2) +
-        ' MB\nEPUBCheck 校验通过\n' +
-        result.messages.join('\n'),
+        ' MB\n' +
+        checkBanner +
+        '\n' +
+        (result.messages || []).join('\n'),
     )
   }
 }
@@ -2644,7 +2973,7 @@ document.addEventListener('beforeinput', e => {
 run(async () => {
   const draft = await studioAPI.recover()
   if (draft) {
-    restoreProject(draft, '已恢复上次编辑的草稿，请保存工程')
+    restoreProject(draft, '已恢复上次编辑的草稿，请保存工程', true)
     mark()
   }
 })

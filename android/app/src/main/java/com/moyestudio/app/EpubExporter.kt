@@ -3,11 +3,14 @@ package com.moyestudio.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -15,6 +18,8 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 class EpubExporter(
@@ -28,10 +33,13 @@ class EpubExporter(
         val shareFile: File,
         val size: Long,
         val messages: List<String>,
+        val epubCheckRan: Boolean = false,
+        val structuralCheckPassed: Boolean = true,
     )
 
     companion object {
         private const val XML_DECL = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        private val PLACEHOLDER_REGEX = Regex("__MOYE_IMG_\\d+__")
 
         private fun esc(value: String): String {
             val sb = StringBuilder(value.length + 16)
@@ -57,12 +65,21 @@ class EpubExporter(
             sdf.timeZone = TimeZone.getTimeZone("UTC")
             return sdf.format(Date())
         }
+
+        private fun safeReplaceFile(tmp: File, target: File) {
+            if (target.exists() && !tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            } else if (!target.exists() && !tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
     }
 
     /**
-     * Builds a standards-compliant EPUB 3.0 archive directly on Android.
-     * Pre-serialized chapter XHTML bodies come from `Source.xml` in the WebView so markup
-     * matches desktop output identically, with image placeholder tokens replaced here.
+     * Builds an EPUB 3.0 archive directly on Android and runs a native structural + XML well-formedness self-check.
+     * Note: Full EPUBCheck (W3C Java validator) is not bundled on Android, so `epubCheckRan` is explicitly `false`.
      */
     fun export(
         payload: JSONObject,
@@ -87,12 +104,14 @@ class EpubExporter(
         val usedNames = HashSet<String>()
         val placeholderToHref = HashMap<String, String>()
         val manifestItems = mutableListOf<String>()
+        val manifestHrefs = mutableListOf<String>()
         val spineIds = mutableListOf<String>()
         val navHtml = mutableListOf<String>()
 
         fun addItem(id: String, href: String, mediaType: String, attrs: String = "") {
             val extra = if (attrs.isNotBlank()) " $attrs" else ""
             manifestItems.add("<item id=\"$id\" href=\"${esc(href)}\" media-type=\"$mediaType\"$extra/>")
+            manifestHrefs.add(href)
         }
 
         fun wrapPage(pageTitle: String, body: String): ByteArray {
@@ -170,7 +189,6 @@ class EpubExporter(
                             bmp.recycle()
                             val compressedBytes = baos.toByteArray()
                             val origSize = gallery.fileSize(srcPath) ?: Long.MAX_VALUE
-                            // Keep original if smaller and already <= 1600px
                             if (compressedBytes.size < origSize || rawMime == "image/webp") {
                                 compressedBytes
                             } else {
@@ -233,17 +251,17 @@ class EpubExporter(
                 val tocEntries = mutableListOf<TocEntry>()
 
                 fun replacePlaceholders(xml: String): String {
-                    var out = xml
-                    for ((tok, href) in placeholderToHref) {
-                        if (out.contains(tok)) out = out.replace(tok, esc(href))
+                    if (placeholderToHref.isEmpty() || !xml.contains("__MOYE_IMG_")) return xml
+                    return PLACEHOLDER_REGEX.replace(xml) { match ->
+                        val href = placeholderToHref[match.value]
+                        if (href != null) esc(href) else match.value
                     }
-                    return out
                 }
 
-                val groups: List<List<JSONObject>> = if (split) {
-                    (0 until chaptersArr.length()).map { listOf(chaptersArr.getJSONObject(it)) }
-                } else {
-                    listOf((0 until chaptersArr.length()).map { chaptersArr.getJSONObject(it) })
+                val groups: List<List<JSONObject>> = when {
+                    chaptersArr.length() == 0 -> emptyList()
+                    split -> (0 until chaptersArr.length()).map { listOf(chaptersArr.getJSONObject(it)) }
+                    else -> listOf((0 until chaptersArr.length()).map { chaptersArr.getJSONObject(it) })
                 }
 
                 report("正在生成章节与目录")
@@ -253,7 +271,7 @@ class EpubExporter(
                     val joinedBody = group.joinToString("\n") { c ->
                         replacePlaceholders(c.getString("xml"))
                     }
-                    val pageTitle = group.first().optString("title", "正文")
+                    val pageTitle = group.firstOrNull()?.optString("title", "正文") ?: "正文"
                     writeDeflatedEntry(zos, "EPUB/$href", wrapPage(pageTitle, joinedBody))
                     addItem(secId, href, "application/xhtml+xml")
                     spineIds.add(secId)
@@ -299,7 +317,7 @@ class EpubExporter(
                 // 7. EPUB/package.opf (EPUB 3.0)
                 val creatorXml = if (author.isNotBlank()) "<dc:creator>${esc(author)}</dc:creator>" else ""
                 val opf = XML_DECL +
-                    "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"uid\">" +
+                    "<package xmlns=\"http://www.idpf.org/opf\" version=\"3.0\" unique-identifier=\"uid\">" +
                     "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
                     "<dc:identifier id=\"uid\">urn:uuid:${esc(bookId)}</dc:identifier>" +
                     "<dc:title>${esc(title)}</dc:title>" +
@@ -313,9 +331,11 @@ class EpubExporter(
                 writeDeflatedEntry(zos, "EPUB/package.opf", opf.toByteArray(Charsets.UTF_8))
             }
 
+            report("正在执行 EPUB 结构与 XML 自检")
+            val (structuralOk, checkDetails) = validateEpubArchive(tmpFile, manifestHrefs)
+
             report("正在保存 EPUB 文件")
-            if (shareFile.exists()) shareFile.delete()
-            tmpFile.renameTo(shareFile)
+            safeReplaceFile(tmpFile, shareFile)
 
             // Copy to user-chosen SAF destination
             context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
@@ -324,14 +344,103 @@ class EpubExporter(
             } ?: throw IllegalStateException("无法写入目标 EPUB 路径")
 
             val targetLabel = storage.queryDisplayName(targetUri)
+            val messages = mutableListOf(
+                "EPUB 3.0 打包完成（安卓端原生引擎，未执行 EPUBCheck 校验）",
+            )
+            messages.addAll(checkDetails)
+
             return ExportResult(
                 targetLabel = targetLabel,
                 shareFile = shareFile,
                 size = shareFile.length(),
-                messages = listOf("已按 EPUB 3.0 标准打包完成（安卓端原生引擎）"),
+                messages = messages,
+                epubCheckRan = false,
+                structuralCheckPassed = structuralOk,
             )
         } finally {
             if (tmpFile.exists()) tmpFile.delete()
+        }
+    }
+
+    /**
+     * Lightweight native structural & XML well-formedness self-check.
+     * Catches broken XML, missing manifest assets, bad mimetype ordering, or unresolved image tokens.
+     * Does NOT claim to replace full W3C EPUBCheck.
+     */
+    private fun validateEpubArchive(epubFile: File, expectedManifestHrefs: List<String>): Pair<Boolean, List<String>> {
+        val issues = mutableListOf<String>()
+        var xmlCheckedCount = 0
+
+        try {
+            // 1. Verify first entry is uncompressed mimetype with exact content
+            ZipInputStream(epubFile.inputStream()).use { zis ->
+                val first = zis.nextEntry
+                if (first == null || first.name != "mimetype") {
+                    issues.add("结构异常：首个 ZIP 条目不是 mimetype")
+                } else if (first.method != ZipEntry.STORED) {
+                    issues.add("结构异常：mimetype 未使用 STORED 未压缩存储")
+                } else {
+                    val mimeText = String(zis.readBytes(), Charsets.US_ASCII)
+                    if (mimeText != "application/epub+zip") {
+                        issues.add("结构异常：mimetype 内容不匹配")
+                    }
+                }
+            }
+
+            // 2. Verify required files, manifest entries, and XML well-formedness
+            val factory = XmlPullParserFactory.newInstance().apply {
+                isNamespaceAware = true
+            }
+            ZipFile(epubFile).use { zf ->
+                val required = listOf("META-INF/container.xml", "EPUB/package.opf", "EPUB/text/nav.xhtml")
+                for (path in required) {
+                    if (zf.getEntry(path) == null) {
+                        issues.add("缺失必要文件：$path")
+                    }
+                }
+                for (href in expectedManifestHrefs) {
+                    val decoded = try {
+                        URLDecoder.decode(href, "UTF-8")
+                    } catch (_: Throwable) {
+                        href
+                    }
+                    if (zf.getEntry("EPUB/$decoded") == null && zf.getEntry("EPUB/$href") == null) {
+                        issues.add("OPF 清单引用缺失：EPUB/$decoded")
+                    }
+                }
+
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    if (!name.endsWith(".xml") && !name.endsWith(".opf") && !name.endsWith(".xhtml")) {
+                        continue
+                    }
+                    xmlCheckedCount++
+                    try {
+                        val rawBytes = zf.getInputStream(entry).use { it.readBytes() }
+                        val text = String(rawBytes, Charsets.UTF_8)
+                        if (name.endsWith(".xhtml") && PLACEHOLDER_REGEX.containsMatchIn(text)) {
+                            issues.add("发现未替换的图片占位符：$name")
+                        }
+                        val parser = factory.newPullParser()
+                        parser.setInput(InputStreamReader(rawBytes.inputStream(), Charsets.UTF_8))
+                        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                            // Full well-formedness scan
+                        }
+                    } catch (e: Throwable) {
+                        issues.add("XML 语法异常 ($name)：${e.message ?: e.javaClass.simpleName}")
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            issues.add("归档校验失败：${e.message ?: e.javaClass.simpleName}")
+        }
+
+        return if (issues.isEmpty()) {
+            true to listOf("原生结构与 XML 自检通过（已校验 mimetype、OPF 清单及 $xmlCheckedCount 个 XML/XHTML 文件）")
+        } else {
+            false to listOf("原生结构自检发现 ${issues.size} 项异常：") + issues.take(10)
         }
     }
 }

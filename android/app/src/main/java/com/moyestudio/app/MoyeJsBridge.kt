@@ -46,6 +46,16 @@ class MoyeJsBridge(
         }
     }
 
+    private fun stripProjectExt(name: String): String {
+        val lower = name.lowercase()
+        return when {
+            lower.endsWith(".moye.json") -> name.dropLast(10)
+            lower.endsWith(".json") -> name.dropLast(5)
+            lower.endsWith(".moye") -> name.dropLast(5)
+            else -> name
+        }
+    }
+
     private suspend fun dispatch(method: String, args: JSONArray): Any? {
         return when (method) {
             // ---------- Android System Gallery Direct Access ----------
@@ -58,7 +68,9 @@ class MoyeJsBridge(
                     val granted = activity.requestGalleryPermissionSuspend()
                     if (!granted) return JSONArray()
                 }
-                gallery.listAlbumsJson()
+                val forceRefresh = args.optBoolean(0, false)
+                if (forceRefresh) gallery.invalidateIndexCaches()
+                gallery.listAlbumsJson(forceRefresh)
             }
 
             "folder" -> {
@@ -144,35 +156,46 @@ class MoyeJsBridge(
                 out
             }
 
-            // ---------- Project Lifecycle & SAF Storage ----------
+            // ---------- Project Lifecycle, Room Incremental Drafts & Backups ----------
             "dirty" -> {
                 modified = args.optBoolean(0, false)
                 null
             }
 
             "createProject" -> {
-                val uri = activity.createDocumentSuspend("未命名作品.moye", "application/json")
+                val uri = activity.createDocumentSuspend("未命名作品.json", "application/json")
                     ?: return null
-                val name = storage.queryDisplayName(uri).removeSuffix(".moye")
+                val name = stripProjectExt(storage.queryDisplayName(uri))
                 val bookJson = args.optJSONObject(0) ?: JSONObject()
                 bookJson.put("title", name.ifBlank { "未命名作品" })
                 storage.writeBytes(uri, bookJson.toString().toByteArray(Charsets.UTF_8))
+                val bookId = bookJson.optString("id")
+                storage.activeBookId = bookId
                 storage.activeProjectUri = uri
                 storage.activeProjectName = name
-                storage.clearDraft()
+                // Record as clean recent project in Room WITHOUT deleting other books' pending drafts!
+                storage.saveFullProjectToRoom(bookJson, dirty = false, targetUri = uri, targetName = name)
                 bookJson
             }
 
             "open" -> {
-                val uri = activity.openDocumentSuspend(arrayOf("*/*")) ?: return null
+                val uri = activity.openDocumentSuspend(arrayOf("application/json", "text/json")) ?: return null
                 val text = String(storage.readBytes(uri), Charsets.UTF_8).removePrefix("\uFEFF")
-                val b = JSONObject(text)
-                if (b.optInt("version", -1) != 1 || !b.has("chapters")) {
-                    throw IllegalArgumentException("无法识别的项目文件（请选择 .moye 工程文件）")
+                val b = try {
+                    JSONObject(text)
+                } catch (_: Throwable) {
+                    throw IllegalArgumentException("无法识别的工程文件（请选择墨页导出的 JSON 工程文件）")
                 }
+                if (b.optInt("version", -1) != 1 || !b.has("chapters")) {
+                    throw IllegalArgumentException("无法识别的工程文件（请选择墨页导出的 JSON 工程文件）")
+                }
+                val bookId = b.optString("id")
+                val name = stripProjectExt(storage.queryDisplayName(uri))
+                storage.activeBookId = bookId
                 storage.activeProjectUri = uri
-                storage.activeProjectName = storage.queryDisplayName(uri).removeSuffix(".moye")
-                storage.clearDraft()
+                storage.activeProjectName = name
+                // Record as clean recent project in Room WITHOUT clearing any other book's pending draft!
+                storage.saveFullProjectToRoom(b, dirty = false, targetUri = uri, targetName = name)
                 b
             }
 
@@ -181,39 +204,126 @@ class MoyeJsBridge(
                 val saveAs = args.optBoolean(1, false)
                 val title = snapshot.optString("title").ifBlank { "作品" }
                 val targetUri = if (saveAs || storage.activeProjectUri == null) {
-                    activity.createDocumentSuspend("$title.moye", "application/json") ?: return false
+                    activity.createDocumentSuspend("$title.json", "application/json") ?: return false
                 } else {
                     storage.activeProjectUri!!
                 }
-                storage.writeBytes(targetUri, snapshot.toString().toByteArray(Charsets.UTF_8))
+                val bytes = snapshot.toString().toByteArray(Charsets.UTF_8)
+                storage.writeBytes(targetUri, bytes)
+                val bookId = snapshot.optString("id")
+                val name = stripProjectExt(storage.queryDisplayName(targetUri))
+                storage.activeBookId = bookId
                 storage.activeProjectUri = targetUri
-                storage.activeProjectName = storage.queryDisplayName(targetUri).removeSuffix(".moye")
+                storage.activeProjectName = name
+                storage.saveFullProjectToRoom(snapshot, dirty = false, targetUri = targetUri, targetName = name)
+                storage.createBackupSnapshot(snapshot, "save")
                 true
             }
 
             "draft" -> {
                 val snapshot = args.getJSONObject(0)
-                storage.saveDraft(snapshot.toString())
+                val bookId = snapshot.optString("id")
+                if (bookId.isNotBlank()) storage.activeBookId = bookId
+                storage.saveFullProjectToRoom(snapshot, dirty = true)
                 null
+            }
+
+            "draftDelta" -> {
+                val delta = args.getJSONObject(0)
+                storage.saveDraftDelta(delta)
             }
 
             "clearDraft" -> {
-                storage.clearDraft()
+                val bookId = args.optString(0, "").takeIf { it.isNotBlank() }
+                storage.clearDraft(bookId = bookId, deleteEntry = false)
                 null
             }
 
+            "deleteDraft" -> {
+                val bookId = args.getString(0)
+                storage.deleteDraft(bookId)
+                true
+            }
+
+            "listDrafts" -> {
+                val drafts = storage.listDirtyDrafts()
+                JSONArray().apply {
+                    for (d in drafts) {
+                        put(JSONObject().apply {
+                            put("bookId", d.bookId)
+                            put("title", d.title)
+                            put("targetName", d.targetName)
+                            put("chapterCount", d.chapterCount)
+                            put("totalChars", d.totalChars)
+                            put("dirty", d.dirty)
+                            put("updatedAt", d.updatedAt)
+                        })
+                    }
+                }
+            }
+
+            "listRecentProjects" -> {
+                val recent = storage.listRecentProjects(20)
+                JSONArray().apply {
+                    for (d in recent) {
+                        put(JSONObject().apply {
+                            put("bookId", d.bookId)
+                            put("title", d.title)
+                            put("targetName", d.targetName)
+                            put("chapterCount", d.chapterCount)
+                            put("totalChars", d.totalChars)
+                            put("dirty", d.dirty)
+                            put("updatedAt", d.updatedAt)
+                        })
+                    }
+                }
+            }
+
+            "openDraft" -> {
+                val bookId = args.getString(0)
+                storage.loadBookFromRoom(bookId, activate = true)
+            }
+
+            "listBackups" -> {
+                val bookId = args.optString(0, "").takeIf { it.isNotBlank() }
+                val backups = storage.listBackups(bookId)
+                JSONArray().apply {
+                    for (b in backups) {
+                        put(JSONObject().apply {
+                            put("id", b.id)
+                            put("bookId", b.bookId)
+                            put("title", b.title)
+                            put("reason", b.reason)
+                            put("sizeBytes", b.sizeBytes)
+                            put("createdAt", b.createdAt)
+                        })
+                    }
+                }
+            }
+
+            "createBackup" -> {
+                val snapshot = args.getJSONObject(0)
+                val reason = args.optString(1, "manual")
+                val b = storage.createBackupSnapshot(snapshot, reason)
+                b != null
+            }
+
+            "restoreBackup" -> {
+                val backupId = args.getLong(0)
+                storage.restoreBackup(backupId)
+            }
+
             "recover" -> {
-                val draft = storage.readDraft() ?: return null
-                val bookObj = draft.optJSONObject("book") ?: return null
-                val title = bookObj.optString("title", "未命名作品")
-                val choice = activity.confirmDraftRecoverySuspend(title)
-                when (choice) {
-                    0 -> bookObj
-                    2 -> {
-                        storage.clearDraft()
+                val drafts = storage.listDirtyDrafts()
+                if (drafts.isEmpty()) return null
+                val selection = activity.pickDraftRecoverySuspend(drafts)
+                when (selection.action) {
+                    "restore" -> selection.bookId?.let { storage.loadBookFromRoom(it, activate = true) }
+                    "delete" -> {
+                        selection.bookId?.let { storage.deleteDraft(it) }
                         null
                     }
-                    else -> null
+                    else -> null // "later": keep ALL drafts intact!
                 }
             }
 
@@ -221,7 +331,8 @@ class MoyeJsBridge(
 
             "finishClose" -> {
                 val discard = args.optBoolean(0, false)
-                if (discard) storage.clearDraft()
+                val bookId = args.optString(1, "").takeIf { it.isNotBlank() }
+                if (discard) storage.clearDraft(bookId = bookId, deleteEntry = false)
                 activity.finishApp()
                 true
             }
@@ -370,6 +481,8 @@ class MoyeJsBridge(
                         put("target", res.targetLabel)
                         put("size", res.size)
                         put("messages", JSONArray(res.messages))
+                        put("epubCheckRan", res.epubCheckRan)
+                        put("structuralCheckPassed", res.structuralCheckPassed)
                         put("canShare", true)
                     }
                 } finally {
@@ -401,6 +514,24 @@ class MoyeJsBridge(
                 val locked = args.optBoolean(0, false)
                 activity.setKeyboardLocked(locked)
                 null
+            }
+
+            "pickOption" -> {
+                val title = args.optString(0, "请选择")
+                val optsArr = args.getJSONArray(1)
+                val selectedIdx = args.optInt(2, -1)
+                val options = ArrayList<MainActivity.SelectOptionItem>(optsArr.length())
+                for (i in 0 until optsArr.length()) {
+                    val o = optsArr.getJSONObject(i)
+                    options.add(
+                        MainActivity.SelectOptionItem(
+                            index = o.optInt("index", i),
+                            label = o.optString("label", ""),
+                            disabled = o.optBoolean("disabled", false),
+                        ),
+                    )
+                }
+                activity.pickSelectOptionSuspend(title, options, selectedIdx)
             }
 
             else -> throw UnsupportedOperationException("安卓端暂不支持接口：$method")

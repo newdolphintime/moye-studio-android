@@ -31,13 +31,22 @@
       window.api.pickGalleryImages = async () => []
       window.api.setKeyboardLocked = async () => {}
       window.api.onimeState = () => {}
+      window.api.onflushDraft = () => {}
+      window.api.draftDelta = async () => true
+      window.api.listDrafts = async () => []
+      window.api.listRecentProjects = async () => []
+      window.api.openDraft = async () => null
+      window.api.deleteDraft = async () => true
+      window.api.listBackups = async () => []
+      window.api.createBackup = async () => true
+      window.api.restoreBackup = async () => null
     }
     return
   }
 
   let seq = 0
   const pending = new Map()
-  const listeners = { batch: [], progress: [], closeRequested: [], galleryChanged: [], imeState: [] }
+  const listeners = { batch: [], progress: [], closeRequested: [], galleryChanged: [], imeState: [], flushDraft: [] }
 
   window.__moyeNativeCallback = (callId, ok, payload) => {
     const task = pending.get(callId)
@@ -120,7 +129,15 @@
     'unsavedChoice',
     'finishClose',
     'draft',
+    'draftDelta',
     'clearDraft',
+    'deleteDraft',
+    'listDrafts',
+    'listRecentProjects',
+    'openDraft',
+    'listBackups',
+    'createBackup',
+    'restoreBackup',
     'recover',
     'dirty',
     'open',
@@ -151,6 +168,7 @@
     'haptic',
     'pickGalleryImages',
     'setKeyboardLocked',
+    'pickOption',
   ]
   for (const k of passthrough) {
     api[k] = (...args) => callNative(k, ...args)
@@ -159,7 +177,7 @@
   api.createProject = () => callNative('createProject', Book.create())
   api.export = (book, compress) => callNative('export', buildEpubExportPayload(book), !!compress)
 
-  for (const k of ['batch', 'progress', 'closeRequested', 'galleryChanged', 'imeState']) {
+  for (const k of ['batch', 'progress', 'closeRequested', 'galleryChanged', 'imeState', 'flushDraft']) {
     api['on' + k] = (cb) => {
       listeners[k].push(cb)
     }

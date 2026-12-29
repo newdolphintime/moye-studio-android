@@ -946,6 +946,12 @@ html.moye-mobile dialog {
   max-height: 84dvh;
 }
 
+html.moye-mobile select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
 /* ---------- Unified Modern Bottom-Sheet Picker (replaces ALL native Android <select> dialogs) ---------- */
 html.moye-mobile dialog.mobile-select-dialog {
   width: 100%;

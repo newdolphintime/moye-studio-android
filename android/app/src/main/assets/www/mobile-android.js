@@ -137,9 +137,10 @@
     </div>
     <div class="mobile-sheet-grid">
       <button type="button" data-ms="import">导入 TXT 小说</button>
-      <button type="button" data-ms="openProject">打开 .moye 工程</button>
+      <button type="button" data-ms="openProject">打开工程文件 (JSON)</button>
       <button type="button" data-ms="newProject">新建工程</button>
-      <button type="button" data-ms="saveAs">工程另存为</button>
+      <button type="button" data-ms="saveAs">导出工程文件</button>
+      <button type="button" data-ms="draftManager">草稿与自动备份</button>
       <button type="button" data-ms="search">全书搜索 / 替换</button>
       <button type="button" data-ms="meta">书籍信息与封面</button>
       <button type="button" data-ms="css">编辑全书 CSS</button>
@@ -193,6 +194,8 @@
     } else if (cmd === 'css') {
       switchTab('editor')
       run(actions.css)
+    } else if (cmd === 'draftManager') {
+      run(openDraftAndBackupManager)
     } else if (cmd === 'refreshAlbums') {
       switchTab('library')
       loadSystemAlbums(true)
@@ -200,6 +203,161 @@
       run(actions[cmd])
     }
   })
+
+  function formatRelativeTime(ts) {
+    if (!ts) return ''
+    const d = new Date(ts)
+    const pad = (n) => String(n).padStart(2, '0')
+    return (
+      pad(d.getMonth() + 1) +
+      '-' +
+      pad(d.getDate()) +
+      ' ' +
+      pad(d.getHours()) +
+      ':' +
+      pad(d.getMinutes())
+    )
+  }
+
+  async function openDraftAndBackupManager() {
+    window.__moyeFlushPendingEdits?.()
+    const [drafts, recent, backups] = await Promise.all([
+      studioAPI.listDrafts?.() || [],
+      studioAPI.listRecentProjects?.() || [],
+      studioAPI.listBackups?.(book.id) || [],
+    ])
+
+    const renderProjectRow = (item, isDraft) =>
+      '<div class="moye-dm-row" style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--surface-2,rgba(127,127,127,.08));margin-bottom:6px">' +
+      '<div style="flex:1;min-width:0">' +
+      '<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+      esc(item.title || '未命名作品') +
+      (item.dirty ? ' <span style="color:#d97706;font-size:11px">● 未保存草稿</span>' : '') +
+      '</div>' +
+      '<div style="font-size:11.5px;opacity:.72">' +
+      (item.chapterCount || 0) +
+      ' 章 · 约 ' +
+      Number(item.totalChars || 0).toLocaleString() +
+      ' 字 · ' +
+      formatRelativeTime(item.updatedAt) +
+      '</div></div>' +
+      '<button type="button" data-dm-open="' +
+      esc(item.bookId) +
+      '" data-dm-dirty="' +
+      (item.dirty ? '1' : '0') +
+      '" class="btn-accent-soft" style="padding:5px 10px;font-size:12px">打开</button>' +
+      (isDraft
+        ? '<button type="button" data-dm-del="' +
+          esc(item.bookId) +
+          '" class="btn-danger" style="padding:5px 8px;font-size:12px">删</button>'
+        : '') +
+      '</div>'
+
+    const reasonLabel = (r) =>
+      r === 'save' ? '保存备份' : r === 'manual' ? '手动备份' : '自动备份'
+
+    const renderBackupRow = (b) =>
+      '<div class="moye-dm-row" style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;background:var(--surface-2,rgba(127,127,127,.08));margin-bottom:6px">' +
+      '<div style="flex:1;min-width:0">' +
+      '<div style="font-size:13px;font-weight:500">' +
+      esc(reasonLabel(b.reason)) +
+      ' · ' +
+      formatRelativeTime(b.createdAt) +
+      '</div>' +
+      '<div style="font-size:11px;opacity:.7">' +
+      esc(b.title || '') +
+      ' · ' +
+      Math.max(1, Math.round((b.sizeBytes || 0) / 1024)) +
+      ' KB</div></div>' +
+      '<button type="button" data-dm-backup="' +
+      esc(String(b.id)) +
+      '" style="padding:5px 10px;font-size:12px">恢复</button>' +
+      '</div>'
+
+    const html =
+      '<div id="dm-root" style="max-height:58vh;overflow:auto">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+      '<strong>未保存的独立草稿 (' +
+      drafts.length +
+      ')</strong>' +
+      '<button type="button" id="dm-backup-now" class="btn-accent-soft" style="padding:4px 10px;font-size:12px">立即备份当前工程</button>' +
+      '</div>' +
+      (drafts.length
+        ? drafts.map((d) => renderProjectRow(d, true)).join('')
+        : '<p style="font-size:12.5px;opacity:.68;margin:4px 0 12px">暂无未保存草稿</p>') +
+      '<div style="margin:12px 0 6px"><strong>最近编辑记录 (' +
+      recent.length +
+      ')</strong></div>' +
+      (recent.length
+        ? recent.slice(0, 10).map((d) => renderProjectRow(d, false)).join('')
+        : '<p style="font-size:12.5px;opacity:.68;margin:4px 0 12px">暂无最近记录</p>') +
+      '<div style="margin:12px 0 6px"><strong>本书自动备份 (' +
+      backups.length +
+      ')</strong></div>' +
+      (backups.length
+        ? backups.map(renderBackupRow).join('')
+        : '<p style="font-size:12.5px;opacity:.68;margin:4px 0">每次保存或持续编辑时会自动生成压缩备份</p>') +
+      '</div>'
+
+    const promise = modal('草稿、最近编辑与自动备份', html, '关闭', false)
+    const root = $('dm-root')
+    if (root) {
+      root.onclick = async (e) => {
+        const backupNow = e.target.closest('#dm-backup-now')
+        if (backupNow) {
+          backupNow.disabled = true
+          try {
+            const ok = await studioAPI.createBackup?.(projectSnapshot(), 'manual')
+            showToast(ok ? '已创建当前工程备份' : '备份失败')
+            if (ok) {
+              $('modal').close()
+              queueMicrotask(() => run(openDraftAndBackupManager))
+            }
+          } finally {
+            backupNow.disabled = false
+          }
+          return
+        }
+        const openBtn = e.target.closest('[data-dm-open]')
+        if (openBtn) {
+          const id = openBtn.dataset.dmOpen
+          const isDirtyDraft = openBtn.dataset.dmDirty === '1'
+          $('modal').close()
+          const loaded = await studioAPI.openDraft?.(id)
+          if (loaded) {
+            restoreProject(
+              loaded,
+              isDirtyDraft ? '已恢复独立草稿：' + (loaded.title || '未命名作品') : '已切换到工程：' + (loaded.title || '未命名作品'),
+              true,
+            )
+            if (isDirtyDraft) mark(true)
+            showToast('已打开 · ' + (loaded.title || '未命名作品'))
+          }
+          return
+        }
+        const delBtn = e.target.closest('[data-dm-del]')
+        if (delBtn) {
+          const id = delBtn.dataset.dmDel
+          await studioAPI.deleteDraft?.(id)
+          delBtn.closest('.moye-dm-row')?.remove()
+          showToast('已删除该草稿')
+          return
+        }
+        const bkBtn = e.target.closest('[data-dm-backup]')
+        if (bkBtn) {
+          const bid = Number(bkBtn.dataset.dmBackup)
+          $('modal').close()
+          const restored = await studioAPI.restoreBackup?.(bid)
+          if (restored) {
+            restoreProject(restored, '已从自动备份恢复工程，请核对后保存', false)
+            mark(true)
+            showToast('已从备份恢复')
+          }
+        }
+      }
+    }
+    await promise
+  }
 
   // Sync Android system bars & Preview iframe theme whenever theme changes
   let lastLightTheme = document.documentElement.dataset.theme === 'warm' ? 'warm' : 'light'
@@ -533,7 +691,7 @@
       if (!userTriggered && !(await studioAPI.hasGalleryPermission())) {
         return
       }
-      const albums = await studioAPI.getSystemAlbums()
+      const albums = await studioAPI.getSystemAlbums(!!userTriggered)
       if (!Array.isArray(albums) || !albums.length) {
         if (userTriggered) status('未在系统图库中读取到图片，请检查相册权限')
         return
@@ -573,8 +731,18 @@
     setTimeout(() => switchTab('editor'), 60)
   })
 
+  // Refresh album cache cleanly when system MediaStore changes while browsing gallery
+  studioAPI.ongalleryChanged?.(() => {
+    if (activeTab === 'library' && albumsLoadedOnce) {
+      loadSystemAlbums(false)
+    }
+  })
+
   // Tab switching logic
   function switchTab(tab) {
+    if (activeTab === 'editor' && tab !== 'editor') {
+      window.__moyeFlushPendingEdits?.()
+    }
     activeTab = tab
     document.body.dataset.mobileTab = tab
 
@@ -667,8 +835,14 @@
 
   const selectTitleEl = selectDialog.querySelector('#mobile-select-title')
   const selectListEl = selectDialog.querySelector('#mobile-select-list')
+  let selectDialogOpenedAt = 0
+  let selectPickerBusy = false
+  let lastSelectPickerClosedAt = 0
+
   selectDialog.querySelector('#mobile-select-close').onclick = () => selectDialog.close()
   selectDialog.addEventListener('click', (e) => {
+    // Guard against ghost clicks immediately after opening
+    if (Date.now() - selectDialogOpenedAt < 240) return
     if (e.target === selectDialog) selectDialog.close()
   })
 
@@ -689,12 +863,51 @@
     return '请选择'
   }
 
-  function openMobileSelectSheet(sel) {
+  function applySelectedIndex(sel, idx) {
+    if (!sel || typeof idx !== 'number' || idx < 0 || idx >= sel.options.length) return
+    if (sel.options[idx]?.disabled) return
+    if (sel.selectedIndex !== idx) {
+      sel.selectedIndex = idx
+      sel.dispatchEvent(new Event('input', { bubbles: true }))
+      sel.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+
+  async function openMobileSelectSheet(sel) {
     if (!sel || sel.disabled || sel.multiple) return
+    if (selectPickerBusy || Date.now() - lastSelectPickerClosedAt < 220) return
     const opts = [...sel.options]
     if (!opts.length) return
 
-    selectTitleEl.textContent = inferSelectTitle(sel)
+    const title = inferSelectTitle(sel)
+
+    // Prefer native Android BottomSheet Dialog: zero WebView flash, zero nested <dialog> glitch!
+    if (typeof studioAPI.pickOption === 'function') {
+      selectPickerBusy = true
+      try {
+        if (document.activeElement && document.activeElement !== document.body) {
+          document.activeElement.blur?.()
+        }
+        const items = opts.map((opt, idx) => ({
+          index: idx,
+          label: opt.textContent || opt.label || '',
+          disabled: !!opt.disabled,
+        }))
+        const chosen = await studioAPI.pickOption(title, items, sel.selectedIndex)
+        if (typeof chosen === 'number' && chosen >= 0) {
+          applySelectedIndex(sel, chosen)
+        }
+      } catch (err) {
+        console.error('[MoyeAndroid pickOption error]', err)
+      } finally {
+        selectPickerBusy = false
+        lastSelectPickerClosedAt = Date.now()
+      }
+      return
+    }
+
+    // Fallback HTML bottom sheet for desktop ?android=1 preview mode
+    selectTitleEl.textContent = title
     selectListEl.replaceChildren()
 
     opts.forEach((opt, idx) => {
@@ -720,11 +933,7 @@
 
       btn.append(labelSpan, checkSpan)
       btn.onclick = () => {
-        if (sel.selectedIndex !== idx) {
-          sel.selectedIndex = idx
-          sel.dispatchEvent(new Event('input', { bubbles: true }))
-          sel.dispatchEvent(new Event('change', { bubbles: true }))
-        }
+        applySelectedIndex(sel, idx)
         studioAPI.haptic?.('tap')
         selectDialog.close()
       }
@@ -732,6 +941,7 @@
     })
 
     if (!selectDialog.open) {
+      selectDialogOpenedAt = Date.now()
       selectDialog.showModal()
     }
     requestAnimationFrame(() => {
@@ -740,26 +950,32 @@
     })
   }
 
-  // Intercept every native <select> tap across the whole app (editor, modals, cover studio, CSS toolbar)
-  const interceptNativeSelect = (e) => {
-    const sel = e.target instanceof HTMLSelectElement ? e.target : e.target?.closest?.('select')
-    if (!sel || sel.id === 'dir' || sel.disabled || sel.multiple) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (e.type === 'mousedown' || e.type === 'pointerdown') {
+  // Intercept <select> cleanly:
+  // 1. Suppress mousedown default so Android WebView never focuses or opens stock native spinner.
+  // 2. Open our native Android BottomSheet ONLY on click (after finger lift) — eliminating the tap-flash bug!
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      const sel = e.target instanceof HTMLSelectElement ? e.target : e.target?.closest?.('select')
+      if (!sel || sel.id === 'dir' || sel.disabled || sel.multiple) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      sel.blur()
+    },
+    true,
+  )
+  document.addEventListener(
+    'click',
+    (e) => {
+      const sel = e.target instanceof HTMLSelectElement ? e.target : e.target?.closest?.('select')
+      if (!sel || sel.id === 'dir' || sel.disabled || sel.multiple) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
       sel.blur()
       openMobileSelectSheet(sel)
-    }
-  }
-  document.addEventListener('pointerdown', interceptNativeSelect, true)
-  document.addEventListener('mousedown', interceptNativeSelect, true)
-  document.addEventListener('click', (e) => {
-    const sel = e.target instanceof HTMLSelectElement ? e.target : e.target?.closest?.('select')
-    if (!sel || sel.id === 'dir' || sel.disabled || sel.multiple) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (!selectDialog.open) openMobileSelectSheet(sel)
-  }, true)
+    },
+    true,
+  )
 
   // Android Hardware / Gesture Back button handler
   window.__moyeHandleBack = () => {
@@ -956,6 +1172,7 @@
   let fabBusy = false
   function insertRandomPictureAtCaret() {
     if (fabBusy) return
+    window.__moyeFlushPendingEdits?.()
     studioAPI.haptic?.('tap')
     if (navigator.vibrate) {
       try { navigator.vibrate(18) } catch {}
@@ -1008,6 +1225,55 @@
   let visualSegments = []
   let visualRenderedSource = null
   let syncingFromVisual = false
+  let visualSyncTimer = null
+  let pendingVisualCommit = false
+  let lastVisualEditedSeg = null
+
+  function syncVisualOffsetsFrom(startIdx = 0) {
+    const from = Math.max(0, startIdx)
+    let pos = from > 0 ? visualSegments[from - 1].end : 0
+    for (let i = from; i < visualSegments.length; i++) {
+      const seg = visualSegments[i]
+      seg.start = pos
+      const len = seg.type === 'text' ? (seg.el ? seg.el.value.length : seg.value.length) : seg.rawHtml.length
+      seg.end = pos + len
+      pos += len
+    }
+  }
+
+  function flushVisualToSource() {
+    if (visualSyncTimer) {
+      clearTimeout(visualSyncTimer)
+      visualSyncTimer = null
+    }
+    if (!pendingVisualCommit || !visualMode || !visualSegments.length) return
+    pendingVisualCommit = false
+    const full = visualSegments.map((s) => (s.type === 'text' ? s.el.value : s.rawHtml)).join('')
+    if (full === visualRenderedSource && $('bodytext').value === full) return
+    visualRenderedSource = full
+    syncingFromVisual = true
+    try {
+      const activeSeg = lastVisualEditedSeg
+      if (activeSeg?.el && activeSeg.el.isConnected) {
+        const gStart = activeSeg.start + activeSeg.el.selectionStart
+        const gEnd = activeSeg.start + activeSeg.el.selectionEnd
+        savedCaret = { start: gStart, end: gEnd, scrollTop: visualContainer.scrollTop }
+        $('bodytext').value = full
+        $('bodytext').setSelectionRange(gStart, gEnd)
+      } else {
+        $('bodytext').value = full
+      }
+      if (typeof window.__moyeCommitBodyInput === 'function') {
+        window.__moyeCommitBodyInput()
+      } else {
+        $('bodytext').oninput()
+      }
+    } finally {
+      syncingFromVisual = false
+    }
+  }
+
+  window.__moyeFlushVisualInput = flushVisualToSource
 
   const visualContainer = document.createElement('div')
   visualContainer.id = 'mobile-visual-editor'
@@ -1183,6 +1449,7 @@
   if (editorBarRight) editorBarRight.insertBefore(modeToggleBtn, editorBarRight.firstChild)
 
   function setVisualMode(on) {
+    flushVisualToSource()
     visualMode = !!on
     if (sourcePane) sourcePane.classList.toggle('visual-mode', visualMode)
     visualContainer.hidden = !visualMode
@@ -1585,6 +1852,7 @@
       editorEl.oninput()
     } else {
       ta.dispatchEvent(new Event('input', { bubbles: true }))
+      flushVisualToSource()
     }
     activeSelection = null
     wrapPBar.hidden = true
@@ -1593,6 +1861,7 @@
   }
 
   async function rerollVisualImage(imgIndex, expectedSrc) {
+    flushVisualToSource()
     studioAPI.haptic?.('tap')
     return run(async () => {
       if (!book.dirs.length) await loadSystemAlbums(true)
@@ -1644,13 +1913,7 @@
   }
 
   function syncVisualOffsets() {
-    let pos = 0
-    for (const seg of visualSegments) {
-      seg.start = pos
-      const len = seg.type === 'text' ? seg.el.value.length : seg.rawHtml.length
-      seg.end = pos + len
-      pos += len
-    }
+    syncVisualOffsetsFrom(0)
   }
 
   function buildVisualSegments(c) {
@@ -1702,7 +1965,8 @@
     visualSegments = segs
     visualContainer.replaceChildren()
 
-    for (const seg of segs) {
+    for (let segIdx = 0; segIdx < segs.length; segIdx++) {
+      const seg = segs[segIdx]
       if (seg.type === 'text') {
         const wrap = document.createElement('div')
         wrap.className = 'mv-text-wrap'
@@ -1728,14 +1992,17 @@
           ta.classList.add('mv-text-empty')
         }
         seg.el = ta
+        let segComposing = false
         const syncCaret = () => {
           const gStart = seg.start + ta.selectionStart
           const gEnd = seg.start + ta.selectionEnd
           savedCaret = { start: gStart, end: gEnd, scrollTop: visualContainer.scrollTop }
-          try {
-            $('bodytext').setSelectionRange(gStart, gEnd)
-          } catch {}
-          cursor()
+          if (!pendingVisualCommit) {
+            try {
+              $('bodytext').setSelectionRange(gStart, gEnd)
+            } catch {}
+            cursor()
+          }
         }
         for (const ev of ['focus', 'click', 'pointerup', 'keyup', 'select']) {
           ta.addEventListener(ev, syncCaret)
@@ -1752,30 +2019,50 @@
           if (ta.selectionEnd > ta.selectionStart) hideCaretPlusBtn()
         })
         ta.addEventListener('blur', () => {
+          segComposing = false
+          flushVisualToSource()
           setTimeout(() => {
             updateWrapPBar()
             if (document.activeElement !== ta) hideCaretPlusBtn()
           }, 150)
         })
-        ta.addEventListener('input', () => {
+
+        const scheduleVisualSegmentCommit = () => {
           hideCaretPlusBtn()
+          seg.value = ta.value
           ta.classList.toggle('mv-text-empty', !ta.value.trim() && visualSegments.length > 1)
           syncTextMirror(ta)
           keepSelectionVisibleInVisual(ta)
-          syncVisualOffsets()
-          const full = visualSegments.map((s) => (s.type === 'text' ? s.el.value : s.rawHtml)).join('')
-          visualRenderedSource = full
-          syncingFromVisual = true
-          try {
-            const gStart = seg.start + ta.selectionStart
-            const gEnd = seg.start + ta.selectionEnd
-            savedCaret = { start: gStart, end: gEnd, scrollTop: visualContainer.scrollTop }
-            $('bodytext').value = full
-            $('bodytext').setSelectionRange(gStart, gEnd)
-            $('bodytext').oninput()
-          } finally {
-            syncingFromVisual = false
+          syncVisualOffsetsFrom(segIdx)
+          const gStart = seg.start + ta.selectionStart
+          const gEnd = seg.start + ta.selectionEnd
+          savedCaret = { start: gStart, end: gEnd, scrollTop: visualContainer.scrollTop }
+          lastVisualEditedSeg = seg
+          pendingVisualCommit = true
+          if (!dirty) {
+            dirty = true
+            studioAPI.dirty(true)
+            $('dirty').textContent = '已修改'
           }
+          clearTimeout(visualSyncTimer)
+          visualSyncTimer = setTimeout(flushVisualToSource, 150)
+        }
+
+        ta.addEventListener('compositionstart', () => {
+          segComposing = true
+          hideCaretPlusBtn()
+        })
+        ta.addEventListener('compositionend', () => {
+          segComposing = false
+          scheduleVisualSegmentCommit()
+        })
+        ta.addEventListener('input', (e) => {
+          if (segComposing || e?.isComposing) {
+            // Keep textarea mirror height smooth during Chinese IME composition without parsing HTML!
+            syncTextMirror(ta)
+            return
+          }
+          scheduleVisualSegmentCommit()
         })
         wrap.append(mirror, ta)
         visualContainer.append(wrap)
@@ -1813,6 +2100,7 @@
         delBtn.className = 'mv-img-btn btn-danger'
         delBtn.textContent = '删除'
         delBtn.onclick = () => {
+          flushVisualToSource()
           studioAPI.haptic?.('tap')
           const sc = visualContainer.scrollTop
           removePicture(chapter(), seg.index)
