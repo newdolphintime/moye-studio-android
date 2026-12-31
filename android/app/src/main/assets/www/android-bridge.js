@@ -40,6 +40,9 @@
       window.api.listBackups = async () => []
       window.api.createBackup = async () => true
       window.api.restoreBackup = async () => null
+      window.api.getGlobalInsertedPictures = async () => []
+      window.api.syncGlobalInsertedPictures = async () => true
+      window.api.removeGlobalInsertedPicture = async () => true
     }
     return
   }
@@ -138,6 +141,9 @@
     'listBackups',
     'createBackup',
     'restoreBackup',
+    'getGlobalInsertedPictures',
+    'syncGlobalInsertedPictures',
+    'removeGlobalInsertedPicture',
     'recover',
     'dirty',
     'open',

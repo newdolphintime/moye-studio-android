@@ -85,8 +85,9 @@ class EpubExporter(
         payload: JSONObject,
         targetUri: Uri,
         compress: Boolean,
-        report: (String) -> Unit,
+        report: (Int, String) -> Unit,
     ): ExportResult {
+        report(2, "正在准备打包 EPUB…")
         val bookId = payload.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
         val title = payload.optString("title").ifBlank { "未命名作品" }
         val author = payload.optString("author", "")
@@ -166,7 +167,8 @@ class EpubExporter(
                     val token = refObj.getString("token")
                     val srcPath = refObj.getString("path")
                     val where = refObj.optString("where", "正文")
-                    report("处理图片 ${i + 1} / $totalImgs")
+                    val pct = 5 + ((i + 1) * 73 / maxOf(1, totalImgs))
+                    report(pct, "正在处理插图 (${i + 1} / $totalImgs)")
 
                     val rawMime = gallery.mimeTypeOf(srcPath)
                     var ext = when (rawMime) {
@@ -264,7 +266,7 @@ class EpubExporter(
                     else -> listOf((0 until chaptersArr.length()).map { chaptersArr.getJSONObject(it) })
                 }
 
-                report("正在生成章节与目录")
+                report(82, "正在生成章节与目录（共 ${chaptersArr.length()} 章）")
                 groups.forEachIndexed { idx, group ->
                     val secId = "sec${idx + 1}"
                     val href = "text/$secId.xhtml"
@@ -331,10 +333,10 @@ class EpubExporter(
                 writeDeflatedEntry(zos, "EPUB/package.opf", opf.toByteArray(Charsets.UTF_8))
             }
 
-            report("正在执行 EPUB 结构与 XML 自检")
+            report(90, "正在执行 EPUB 结构与 XML 自检")
             val (structuralOk, checkDetails) = validateEpubArchive(tmpFile, manifestHrefs)
 
-            report("正在保存 EPUB 文件")
+            report(96, "正在写入 EPUB 文件到目标位置")
             safeReplaceFile(tmpFile, shareFile)
 
             // Copy to user-chosen SAF destination
@@ -343,17 +345,14 @@ class EpubExporter(
                 out.flush()
             } ?: throw IllegalStateException("无法写入目标 EPUB 路径")
 
+            report(100, "导出完成")
             val targetLabel = storage.queryDisplayName(targetUri)
-            val messages = mutableListOf(
-                "EPUB 3.0 打包完成（安卓端原生引擎，未执行 EPUBCheck 校验）",
-            )
-            messages.addAll(checkDetails)
 
             return ExportResult(
                 targetLabel = targetLabel,
                 shareFile = shareFile,
                 size = shareFile.length(),
-                messages = messages,
+                messages = checkDetails,
                 epubCheckRan = false,
                 structuralCheckPassed = structuralOk,
             )

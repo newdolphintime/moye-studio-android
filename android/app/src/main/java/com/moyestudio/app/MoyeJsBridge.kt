@@ -313,6 +313,25 @@ class MoyeJsBridge(
                 storage.restoreBackup(backupId)
             }
 
+            "getGlobalInsertedPictures" -> {
+                storage.listGlobalInsertedPicturesJson()
+            }
+
+            "syncGlobalInsertedPictures" -> {
+                val bookId = args.getString(0)
+                val bookTitle = args.optString(1, "未命名作品")
+                val records = args.getJSONArray(2)
+                storage.syncGlobalInsertedPictures(bookId, bookTitle, records)
+                true
+            }
+
+            "removeGlobalInsertedPicture" -> {
+                val bookId = args.getString(0)
+                val path = args.getString(1)
+                storage.removeGlobalInsertedPicture(bookId, path)
+                true
+            }
+
             "recover" -> {
                 val drafts = storage.listDirtyDrafts()
                 if (drafts.isEmpty()) return null
@@ -472,9 +491,11 @@ class MoyeJsBridge(
                 val targetUri = activity.createDocumentSuspend("$title.epub", "application/epub+zip")
                     ?: return null
                 busy = true
+                activity.showExportProgress(1, "正在准备打包 EPUB…")
                 try {
-                    val res = exporter.export(payload, targetUri, compress) { msg ->
-                        activity.emitJsEvent("progress", JSONObject.quote(msg))
+                    val res = exporter.export(payload, targetUri, compress) { pct, msg ->
+                        activity.showExportProgress(pct, msg)
+                        activity.emitJsEvent("progress", JSONObject.quote("$msg ($pct%)"))
                     }
                     lastExportedFile = res.shareFile
                     JSONObject().apply {
@@ -486,6 +507,7 @@ class MoyeJsBridge(
                         put("canShare", true)
                     }
                 } finally {
+                    activity.dismissExportProgress()
                     busy = false
                 }
             }

@@ -83,3 +83,24 @@ data class DraftProjectSummary(
     val dirty: Boolean,
     val updatedAt: Long,
 )
+
+@Entity(
+    tableName = "global_inserted_pictures",
+    primaryKeys = ["bookId", "path"],
+    indices = [
+        Index(value = ["hash"]),
+        Index(value = ["bookId"]),
+    ],
+)
+data class GlobalInsertedPictureEntity(
+    val bookId: String,
+    val path: String,
+    val hash: String,
+    val bookTitle: String,
+    val chapterId: String,
+    val chapterTitle: String,
+    val line: Int,
+    val width: Int,
+    val height: Int,
+    val updatedAt: Long,
+)

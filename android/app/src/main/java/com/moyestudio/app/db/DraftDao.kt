@@ -116,4 +116,21 @@ interface DraftDao {
 
     @Query("DELETE FROM backup_snapshots WHERE id IN (:ids)")
     suspend fun deleteBackupsByIds(ids: List<Long>)
+
+    // ---------- Global Shared Inserted Pictures (active inserted only, deleted NOT shared) ----------
+
+    @Query("SELECT * FROM global_inserted_pictures ORDER BY updatedAt DESC")
+    suspend fun listAllGlobalInsertedPictures(): List<GlobalInsertedPictureEntity>
+
+    @Query("SELECT COUNT(*) FROM global_inserted_pictures")
+    suspend fun countGlobalInsertedPictures(): Int
+
+    @Upsert
+    suspend fun upsertGlobalInsertedPictures(items: List<GlobalInsertedPictureEntity>)
+
+    @Query("DELETE FROM global_inserted_pictures WHERE bookId = :bookId")
+    suspend fun deleteGlobalInsertedPicturesForBook(bookId: String)
+
+    @Query("DELETE FROM global_inserted_pictures WHERE bookId = :bookId AND path = :path")
+    suspend fun deleteGlobalInsertedPicture(bookId: String, path: String)
 }

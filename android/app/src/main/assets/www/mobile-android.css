@@ -935,9 +935,23 @@ html.moye-mobile #image-list {
   left: 0;
   right: 0;
   bottom: 54px;
-  height: 55vh !important;
-  max-height: 70vh !important;
+  height: 58vh !important;
+  max-height: 74vh !important;
   z-index: 30;
+}
+
+html.moye-mobile #image-list-footer.drawer-footer {
+  padding: 10px 12px;
+  gap: 6px;
+}
+
+html.moye-mobile .global-pics-toggle {
+  font-size: 13px;
+}
+
+html.moye-mobile .global-pics-toggle input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
 }
 
 html.moye-mobile dialog {

@@ -35,6 +35,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
@@ -86,6 +87,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var createDocLauncher: ActivityResultLauncher<Intent>
     private lateinit var pickImageLauncher: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var pickMultiImagesLauncher: ActivityResultLauncher<PickVisualMediaRequest>
+
+    private var exportProgressDialog: Dialog? = null
+    private var exportProgressBar: ProgressBar? = null
+    private var exportProgressPct: TextView? = null
+    private var exportProgressMsg: TextView? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1276,6 +1282,143 @@ class MainActivity : AppCompatActivity() {
         cancelResult = 2,
     )
 
+    fun showExportProgress(percent: Int, message: String) {
+        val clamped = percent.coerceIn(0, 100)
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            var dlg = exportProgressDialog
+            if (dlg == null || !dlg.isShowing) {
+                val dp = resources.displayMetrics.density
+                fun d(v: Int): Int = (v * dp).toInt()
+                fun df(v: Float): Float = v * dp
+
+                val theme = currentTheme
+                val cardBg = when (theme) {
+                    "dark" -> Color.parseColor("#1D2026")
+                    "warm" -> Color.parseColor("#FAF4E8")
+                    else -> Color.parseColor("#FFFFFF")
+                }
+                val primaryInk = when (theme) {
+                    "dark" -> Color.parseColor("#F3F4F6")
+                    "warm" -> Color.parseColor("#262018")
+                    else -> Color.parseColor("#18181B")
+                }
+                val secondaryInk = when (theme) {
+                    "dark" -> Color.parseColor("#9CA3AF")
+                    "warm" -> Color.parseColor("#786B59")
+                    else -> Color.parseColor("#6B7280")
+                }
+                val trackBg = when (theme) {
+                    "dark" -> Color.parseColor("#2F343E")
+                    "warm" -> Color.parseColor("#E6DAC5")
+                    else -> Color.parseColor("#E5E7EB")
+                }
+                val accentColor = Color.parseColor("#2563EB")
+
+                val container = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(cardBg)
+                        cornerRadius = df(20f)
+                    }
+                    setPadding(d(22), d(20), d(22), d(22))
+                }
+
+                val headRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                headRow.addView(
+                    TextView(this).apply {
+                        text = "正在导出 EPUB"
+                        textSize = 16.5f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(primaryInk)
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                val pctView = TextView(this).apply {
+                    text = "$clamped%"
+                    textSize = 14.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(accentColor)
+                }
+                headRow.addView(pctView)
+                container.addView(
+                    headRow,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = d(14)
+                    },
+                )
+
+                val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = clamped
+                    progressTintList = ColorStateList.valueOf(accentColor)
+                    progressBackgroundTintList = ColorStateList.valueOf(trackBg)
+                }
+                container.addView(
+                    bar,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(8)).apply {
+                        bottomMargin = d(12)
+                    },
+                )
+
+                val msgView = TextView(this).apply {
+                    text = message
+                    textSize = 13f
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(secondaryInk)
+                }
+                container.addView(msgView)
+
+                val wrapper = FrameLayout(this).apply {
+                    setPadding(d(24), 0, d(24), 0)
+                    addView(
+                        container,
+                        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                    )
+                }
+
+                dlg = Dialog(this).apply {
+                    requestWindowFeature(Window.FEATURE_NO_TITLE)
+                    setCancelable(false)
+                    setCanceledOnTouchOutside(false)
+                    setContentView(wrapper)
+                    window?.apply {
+                        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        setGravity(Gravity.CENTER)
+                        setDimAmount(0.48f)
+                    }
+                }
+                exportProgressDialog = dlg
+                exportProgressBar = bar
+                exportProgressPct = pctView
+                exportProgressMsg = msgView
+                dlg.show()
+            } else {
+                exportProgressBar?.setProgress(clamped, true)
+                exportProgressPct?.text = "$clamped%"
+                exportProgressMsg?.text = message
+            }
+        }
+    }
+
+    fun dismissExportProgress() {
+        runOnUiThread {
+            try {
+                exportProgressDialog?.dismiss()
+            } catch (_: Throwable) {
+            }
+            exportProgressDialog = null
+            exportProgressBar = null
+            exportProgressPct = null
+            exportProgressMsg = null
+        }
+    }
+
     fun shareEpubFile(file: File) {
         runOnUiThread {
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
@@ -1393,6 +1536,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        dismissExportProgress()
         gallery.close()
         super.onDestroy()
     }

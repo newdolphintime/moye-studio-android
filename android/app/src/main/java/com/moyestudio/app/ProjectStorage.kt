@@ -13,6 +13,7 @@ import com.moyestudio.app.db.BackupSnapshotEntity
 import com.moyestudio.app.db.DraftChapterEntity
 import com.moyestudio.app.db.DraftProjectEntity
 import com.moyestudio.app.db.DraftProjectSummary
+import com.moyestudio.app.db.GlobalInsertedPictureEntity
 import com.moyestudio.app.db.MoyeDatabase
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +49,9 @@ class ProjectStorage(private val context: Context) {
 
     @Volatile
     private var legacyMigrated = false
+
+    @Volatile
+    private var globalPicsBackfilled = false
 
     private val legacyRecoveryFile: File
         get() = File(File(context.filesDir, "recovery").apply { mkdirs() }, "draft.json")
@@ -610,6 +614,114 @@ class ProjectStorage(private val context: Context) {
         val bookObj = JSONObject(text)
         activeBookId = bookObj.optString("id", entry.bookId)
         return bookObj
+    }
+
+    // ---------- Global Shared Inserted Pictures (active inserted only; deleted NOT shared) ----------
+
+    private suspend fun backfillGlobalInsertedPicturesIfEmpty() {
+        if (globalPicsBackfilled) return
+        globalPicsBackfilled = true
+        try {
+            if (dao.countGlobalInsertedPictures() > 0) return
+            val recent = dao.listRecentProjects(100)
+            if (recent.isEmpty()) return
+            val now = System.currentTimeMillis()
+            val items = mutableListOf<GlobalInsertedPictureEntity>()
+            for (proj in recent) {
+                val chapters = dao.getChaptersForBook(proj.bookId)
+                val seenPaths = HashSet<String>()
+                for (ch in chapters) {
+                    val pics = try {
+                        JSONArray(ch.picturesJson)
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                    for (i in 0 until pics.length()) {
+                        val p = pics.optJSONObject(i) ?: continue
+                        val path = p.optString("path")
+                        if (path.isBlank() || !seenPaths.add(path)) continue
+                        items.add(
+                            GlobalInsertedPictureEntity(
+                                bookId = proj.bookId,
+                                path = path,
+                                hash = p.optString("hash", ""),
+                                bookTitle = proj.title.ifBlank { "未命名作品" },
+                                chapterId = ch.chapterId,
+                                chapterTitle = ch.title.ifBlank { "正文" },
+                                line = p.optInt("line", 0),
+                                width = p.optInt("width", 0),
+                                height = p.optInt("height", 0),
+                                updatedAt = proj.updatedAt.takeIf { it > 0L } ?: now,
+                            ),
+                        )
+                    }
+                }
+            }
+            if (items.isNotEmpty()) {
+                for (chunk in items.chunked(200)) {
+                    dao.upsertGlobalInsertedPictures(chunk)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun listGlobalInsertedPicturesJson(): JSONArray {
+        migrateLegacyDraftIfNeeded()
+        backfillGlobalInsertedPicturesIfEmpty()
+        val rows = dao.listAllGlobalInsertedPictures()
+        return JSONArray().apply {
+            for (r in rows) {
+                put(JSONObject().apply {
+                    put("bookId", r.bookId)
+                    put("bookTitle", r.bookTitle)
+                    put("chapterId", r.chapterId)
+                    put("chapterTitle", r.chapterTitle)
+                    put("path", r.path)
+                    put("hash", r.hash)
+                    put("line", r.line)
+                    put("width", r.width)
+                    put("height", r.height)
+                    put("updatedAt", r.updatedAt)
+                })
+            }
+        }
+    }
+
+    suspend fun syncGlobalInsertedPictures(bookId: String, bookTitle: String, records: JSONArray) {
+        if (bookId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val cleanBookTitle = bookTitle.ifBlank { "未命名作品" }
+        val deduped = LinkedHashMap<String, GlobalInsertedPictureEntity>()
+        for (i in 0 until records.length()) {
+            val r = records.optJSONObject(i) ?: continue
+            val path = r.optString("path")
+            if (path.isBlank()) continue
+            deduped[path] = GlobalInsertedPictureEntity(
+                bookId = bookId,
+                path = path,
+                hash = r.optString("hash", ""),
+                bookTitle = cleanBookTitle,
+                chapterId = r.optString("chapterId", ""),
+                chapterTitle = r.optString("chapterTitle", "正文").ifBlank { "正文" },
+                line = r.optInt("line", 0),
+                width = r.optInt("width", 0),
+                height = r.optInt("height", 0),
+                updatedAt = r.optLong("updatedAt", now).takeIf { it > 0L } ?: now,
+            )
+        }
+        val list = deduped.values.toList()
+        db.withTransaction {
+            dao.deleteGlobalInsertedPicturesForBook(bookId)
+            for (chunk in list.chunked(200)) {
+                dao.upsertGlobalInsertedPictures(chunk)
+            }
+        }
+    }
+
+    suspend fun removeGlobalInsertedPicture(bookId: String, path: String) {
+        if (bookId.isBlank() || path.isBlank()) return
+        dao.deleteGlobalInsertedPicture(bookId, path)
     }
 
     // ---------- Covers ----------

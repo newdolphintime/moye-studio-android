@@ -366,6 +366,195 @@ async function askDiscard() {
   if (choice === 0) return await save()
   return choice === 1
 }
+const GLOBAL_INSERTED_PREF_KEY = 'moyeUseGlobalInsertedPics'
+const GLOBAL_INSERTED_STORAGE_KEY = 'moyeGlobalInsertedPics'
+let globalInsertedRecords = []
+let globalInsertedLoaded = false
+let otherBookInsertedPaths = new Set()
+let otherBookInsertedHashes = new Set()
+let otherBookInsertedByPath = new Map()
+let otherBookInsertedByHash = new Map()
+let globalInsertedSyncTimer = null
+
+function isGlobalInsertedEnabled() {
+  return localStorage.getItem(GLOBAL_INSERTED_PREF_KEY) !== '0'
+}
+
+function readLocalGlobalInsertedFallback() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GLOBAL_INSERTED_STORAGE_KEY) || '[]')
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
+}
+
+function writeLocalGlobalInsertedFallback(records) {
+  try {
+    localStorage.setItem(GLOBAL_INSERTED_STORAGE_KEY, JSON.stringify(records.slice(0, 6000)))
+  } catch {}
+}
+
+function rebuildGlobalInsertedIndex() {
+  otherBookInsertedPaths = new Set()
+  otherBookInsertedHashes = new Set()
+  otherBookInsertedByPath = new Map()
+  otherBookInsertedByHash = new Map()
+  if (!isGlobalInsertedEnabled()) return
+  const curId = book?.id || ''
+  for (const rec of globalInsertedRecords) {
+    if (!rec?.path || rec.bookId === curId) continue
+    otherBookInsertedPaths.add(rec.path)
+    if (!otherBookInsertedByPath.has(rec.path)) otherBookInsertedByPath.set(rec.path, rec)
+    if (rec.hash && !rec.hash.startsWith('path:')) {
+      otherBookInsertedHashes.add(rec.hash)
+      if (!otherBookInsertedByHash.has(rec.hash)) otherBookInsertedByHash.set(rec.hash, rec)
+    }
+  }
+}
+
+function getOtherBookInsertedPictures() {
+  if (!isGlobalInsertedEnabled()) return []
+  const curId = book?.id || ''
+  return globalInsertedRecords.filter((rec) => rec?.path && rec.bookId !== curId)
+}
+
+function isPictureUsedInOtherBook(pic) {
+  if (!isGlobalInsertedEnabled() || !pic) return null
+  if (pic.hash && !pic.hash.startsWith('path:') && otherBookInsertedByHash.has(pic.hash)) {
+    return otherBookInsertedByHash.get(pic.hash)
+  }
+  if (pic.path && otherBookInsertedByPath.has(pic.path)) {
+    return otherBookInsertedByPath.get(pic.path)
+  }
+  return null
+}
+
+function collectCurrentBookActiveInserted() {
+  const byPath = new Map()
+  const now = Date.now()
+  for (const c of book.chapters || []) {
+    for (const pic of c.pictures || []) {
+      if (!pic?.path || byPath.has(pic.path)) continue
+      byPath.set(pic.path, {
+        bookId: book.id,
+        bookTitle: book.title || '未命名作品',
+        chapterId: c.id || '',
+        chapterTitle: c.title || '正文',
+        path: pic.path,
+        hash: pic.hash && !pic.hash.startsWith('path:') ? pic.hash : '',
+        line: pic.line || 0,
+        width: pic.width || 0,
+        height: pic.height || 0,
+        updatedAt: now,
+      })
+    }
+  }
+  // Imported 'inserted' records are also shared; deleted records are NEVER shared globally!
+  for (const entry of book.pictureHistory || []) {
+    if (!entry?.imported || entry.status !== 'inserted') continue
+    const pic = entry.pic
+    if (!pic?.path || byPath.has(pic.path)) continue
+    byPath.set(pic.path, {
+      bookId: book.id,
+      bookTitle: book.title || '未命名作品',
+      chapterId: entry.chapterId || '',
+      chapterTitle: entry.title || '导入记录',
+      path: pic.path,
+      hash: pic.hash && !pic.hash.startsWith('path:') ? pic.hash : '',
+      line: pic.line || 0,
+      width: pic.width || 0,
+      height: pic.height || 0,
+      updatedAt: now,
+    })
+  }
+  return [...byPath.values()]
+}
+
+async function syncCurrentBookGlobalInserted() {
+  clearTimeout(globalInsertedSyncTimer)
+  globalInsertedSyncTimer = null
+  if (!book?.id || !globalInsertedLoaded) return
+  const active = collectCurrentBookActiveInserted()
+  // Replace only this book's entries in memory so deleted pictures from this book immediately leave the global pool
+  const others = globalInsertedRecords.filter((rec) => rec?.bookId !== book.id)
+  globalInsertedRecords = [...active, ...others]
+  rebuildGlobalInsertedIndex()
+  if (typeof studioAPI.syncGlobalInsertedPictures === 'function') {
+    try {
+      await studioAPI.syncGlobalInsertedPictures(book.id, book.title || '未命名作品', active)
+    } catch (e) {
+      console.error('[syncGlobalInsertedPictures]', e)
+    }
+  } else {
+    writeLocalGlobalInsertedFallback(globalInsertedRecords)
+  }
+}
+
+function scheduleGlobalInsertedSync() {
+  clearTimeout(globalInsertedSyncTimer)
+  globalInsertedSyncTimer = setTimeout(() => {
+    globalInsertedSyncTimer = null
+    syncCurrentBookGlobalInserted()
+  }, 300)
+}
+
+async function loadGlobalInsertedPictures() {
+  try {
+    if (typeof studioAPI.getGlobalInsertedPictures === 'function') {
+      const list = await studioAPI.getGlobalInsertedPictures()
+      if (Array.isArray(list)) {
+        globalInsertedRecords = list
+      }
+    } else {
+      globalInsertedRecords = readLocalGlobalInsertedFallback()
+    }
+  } catch (e) {
+    console.error('[loadGlobalInsertedPictures]', e)
+  } finally {
+    globalInsertedLoaded = true
+  }
+  rebuildGlobalInsertedIndex()
+  if (collectCurrentBookActiveInserted().length > 0) {
+    scheduleGlobalInsertedSync()
+  }
+  updateGalleryChrome()
+  paintGallery()
+  document.dispatchEvent(new Event('globalpicschange'))
+}
+
+async function removeGlobalInsertedRecord(bookId, path) {
+  if (!bookId || !path) return
+  globalInsertedRecords = globalInsertedRecords.filter(
+    (rec) => !(rec.bookId === bookId && rec.path === path),
+  )
+  rebuildGlobalInsertedIndex()
+  if (typeof studioAPI.removeGlobalInsertedPicture === 'function') {
+    try {
+      await studioAPI.removeGlobalInsertedPicture(bookId, path)
+    } catch (e) {
+      console.error('[removeGlobalInsertedPicture]', e)
+    }
+  } else {
+    writeLocalGlobalInsertedFallback(globalInsertedRecords)
+  }
+  updateGalleryChrome()
+  paintGallery()
+  document.dispatchEvent(new Event('globalpicschange'))
+}
+
+function setGlobalInsertedEnabled(on) {
+  const next = !!on
+  localStorage.setItem(GLOBAL_INSERTED_PREF_KEY, next ? '1' : '0')
+  const toggle = $('use-global-inserted')
+  if (toggle) toggle.checked = next
+  rebuildGlobalInsertedIndex()
+  updateGalleryChrome()
+  paintGallery()
+  document.dispatchEvent(new Event('globalpicschange'))
+  status(next ? '已开启全局已插入图片共用（已删除不共用）' : '已关闭全局共用，仅使用本工程已插入列表')
+}
+
 function excludedAssets() {
   const entries = new Set(used.keys())
   for (const entry of book.pictureHistory || []) {
@@ -374,6 +563,10 @@ function excludedAssets() {
   }
   for (const c of book.chapters)
     for (const pic of c.pictures) entries.add(pic.path)
+  if (isGlobalInsertedEnabled()) {
+    for (const p of otherBookInsertedPaths) entries.add(p)
+    for (const h of otherBookInsertedHashes) entries.add(h)
+  }
   return [...entries]
 }
 let historyPaths = new Set(),
@@ -419,9 +612,13 @@ function rememberPictures() {
   book.pictureHistory = [...history.values()]
   rebuildHistoryIndex()
 }
-function wasPictureUsed(pic) {
+function wasPictureUsedLocally(pic) {
   if (historyPaths.has(pic.path)) return true
   return !!(pic.hash && historyHashes.has(pic.hash))
+}
+function wasPictureUsed(pic) {
+  if (wasPictureUsedLocally(pic)) return true
+  return !!isPictureUsedInOtherBook(pic)
 }
 function rebuildUsed() {
   used = new Map()
@@ -429,6 +626,8 @@ function rebuildUsed() {
     c.pictures.forEach((p) => used.set(p.hash, { c: i, p })),
   )
   rebuildHistoryIndex()
+  rebuildGlobalInsertedIndex()
+  scheduleGlobalInsertedSync()
   syncChapterMeta()
   updateGalleryChrome()
 }
@@ -1063,6 +1262,11 @@ function currentDirPictureStats() {
     if (entry.imported && entry.status === 'inserted') inserted.add(p)
     else deleted.add(p)
   }
+  if (isGlobalInsertedEnabled()) {
+    for (const p of otherBookInsertedPaths) {
+      if (normalizeDir(parentDir(p)) === dir) inserted.add(p)
+    }
+  }
   return { inserted: inserted.size, deleted: deleted.size }
 }
 function updateGalleryChrome() {
@@ -1197,11 +1401,18 @@ const maxTileChecks = 4
 let galleryGeneration = 0
 
 function updateTileLabel(btn) {
-  const inserted = used.has(btn.dataset.hash)
+  const insertedHere = used.has(btn.dataset.hash)
+  const otherHit = !insertedHere
+    ? isPictureUsedInOtherBook({ path: btn.dataset.path, hash: btn.dataset.hash })
+    : null
+  const inserted = insertedHere || !!otherHit
   btn.classList.toggle('used', inserted)
-  const deleted = !inserted && wasPictureUsed({ path: btn.dataset.path, hash: btn.dataset.hash })
+  const deleted = !inserted && wasPictureUsedLocally({ path: btn.dataset.path, hash: btn.dataset.hash })
   const label = (deleted ? '已删除 · ' : '') + base(btn.dataset.path)
   if (btn.lastChild.textContent !== label) btn.lastChild.textContent = label
+  if (otherHit) {
+    btn.title = '已在《' + (otherHit.bookTitle || '其他图书') + '》插入 · ' + base(btn.dataset.path)
+  }
 }
 function checkVisibleTiles() {
   for (const path of pendingTileChecks) {
@@ -1297,7 +1508,7 @@ function paintGallery() {
     btn.style.top = Math.floor(index / 2) * TILE_ROW_H + 2 + 'px'
     btn.style.left = index % 2 ? 'calc(50% + 3px)' : '6px'
     updateTileLabel(btn)
-    if ((used.size || book.pictureHistory?.length) && !btn.dataset.hash && activeTileChecks.get(path) !== galleryGeneration)
+    if ((used.size || book.pictureHistory?.length || otherBookInsertedHashes.size) && !btn.dataset.hash && activeTileChecks.get(path) !== galleryGeneration)
       pendingTileChecks.add(path)
   })
   checkVisibleTiles()
@@ -1441,7 +1652,15 @@ async function photo(p) {
     return status('已自动过滤不支持的媒体 · ' + base(p))
   }
   const hit = used.get(m.hash)
-  if (!hit && wasPictureUsed(m)) return status('此图片已从正文删除，本工程将跳过该素材')
+  if (!hit) {
+    const otherHit = isPictureUsedInOtherBook(m)
+    if (otherHit) {
+      return status('此图片已在《' + (otherHit.bookTitle || '其他图书') + '》中插入（已开启全局共用）')
+    }
+    if (wasPictureUsedLocally(m)) {
+      return status('此图片已从正文删除，本工程将跳过该素材')
+    }
+  }
   const promise = modal(
     base(p),
     '<img class="photo" id="big" src="' +
@@ -2616,8 +2835,8 @@ actions.export = async () => {
     const epubCheckRan = result.epubCheckRan !== false
     const checkBanner = epubCheckRan
       ? 'EPUBCheck 校验通过'
-      : 'EPUB 打包完成，尚未执行 EPUBCheck' +
-        (result.structuralCheckPassed === false ? '（原生结构自检发现异常，请查看详情）' : '')
+      : 'EPUB 3.0 已打包（手机端未执行桌面版 EPUBCheck）' +
+        (result.structuralCheckPassed === false ? ' · 原生结构自检发现异常' : '')
     status(epubCheckRan ? '已导出 · EPUBCheck 校验通过' : 'EPUB 打包完成，尚未执行 EPUBCheck')
     await note(
       '导出完成',
@@ -2971,6 +3190,7 @@ document.addEventListener('beforeinput', e => {
   travelHistory(e.inputType === 'historyRedo')
 })
 run(async () => {
+  await loadGlobalInsertedPictures()
   const draft = await studioAPI.recover()
   if (draft) {
     restoreProject(draft, '已恢复上次编辑的草稿，请保存工程', true)

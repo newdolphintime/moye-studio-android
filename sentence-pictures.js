@@ -214,19 +214,69 @@
   let folded = true,
     lastList = '',
     listedBook
+  function nicePicName(raw) {
+    const s = String(raw || '')
+    const hash = s.indexOf('#')
+    if (hash >= 0 && hash + 1 < s.length) {
+      try {
+        return decodeURIComponent(s.slice(hash + 1))
+      } catch {
+        return s.slice(hash + 1)
+      }
+    }
+    return base(s)
+  }
+  const globalToggleEl = $('use-global-inserted')
+  if (globalToggleEl) {
+    globalToggleEl.checked = typeof isGlobalInsertedEnabled === 'function' ? isGlobalInsertedEnabled() : true
+    globalToggleEl.onchange = () => {
+      if (typeof setGlobalInsertedEnabled === 'function') {
+        setGlobalInsertedEnabled(globalToggleEl.checked)
+      }
+    }
+  }
   function drawList(force = false) {
     const section = $('image-list')
+    const useGlobal = typeof isGlobalInsertedEnabled === 'function' ? isGlobalInsertedEnabled() : false
+    const otherBookPics = useGlobal && typeof getOtherBookInsertedPictures === 'function'
+      ? getOtherBookInsertedPictures()
+      : []
+    if (globalToggleEl) globalToggleEl.checked = useGlobal
+
+    const localActivePaths = new Set()
+    const localActiveHashes = new Set()
+    for (const c of book.chapters) {
+      for (const pic of c.pictures) {
+        localActivePaths.add(pic.path)
+        if (pic.hash && !pic.hash.startsWith('path:')) localActiveHashes.add(pic.hash)
+      }
+    }
+
+    const filteredOther = []
+    const seenOtherKeys = new Set()
+    for (const rec of otherBookPics) {
+      if (localActivePaths.has(rec.path)) continue
+      if (rec.hash && localActiveHashes.has(rec.hash)) continue
+      const key = rec.bookId + '|' + rec.path
+      if (seenOtherKeys.has(key)) continue
+      seenOtherKeys.add(key)
+      filteredOther.push(rec)
+    }
+
+    const statsEl = $('global-pics-stats')
+    if (statsEl) {
+      statsEl.textContent = useGlobal
+        ? filteredOther.length
+          ? '他书共用 ' + filteredOther.length + ' 张'
+          : '已开启全局共用'
+        : '仅统计当前图书'
+    }
+
     if (folded && !force) {
       section.hidden = true
-      let total = 0
-      const activePaths = new Set()
-      for (const c of book.chapters)
-        for (const pic of c.pictures) {
-          activePaths.add(pic.path)
-          total++
-        }
+      let total = localActivePaths.size + filteredOther.length
       for (const entry of book.pictureHistory || [])
-        if (!activePaths.has(entry.pic.path)) total++
+        if (!localActivePaths.has(entry.pic.path)) total++
       $('image-list-count').textContent = total + ' 张'
       return
     }
@@ -238,24 +288,39 @@
       if (!activePaths.has(entry.pic.path))
         rows.push({ c: { id: entry.chapterId, title: entry.title }, pic: entry.pic,
           deleted: !entry.imported || entry.status === 'deleted', imported: !!entry.imported })
+    for (const rec of filteredOther) {
+      rows.push({
+        c: { id: rec.chapterId || '', title: '《' + (rec.bookTitle || '其他图书') + '》· ' + (rec.chapterTitle || '正文') },
+        pic: { path: rec.path, hash: rec.hash, line: rec.line || 0, width: rec.width || 0, height: rec.height || 0 },
+        globalOther: true,
+        sourceBookId: rec.bookId,
+        sourceBookTitle: rec.bookTitle || '其他图书',
+      })
+    }
     section.hidden = folded || (!rows.length && !force)
     $('image-list-count').textContent = rows.length + ' 张'
     if (section.hidden) return
-    const key = JSON.stringify(
-      rows.map(({ c, pic, deleted, imported }) => [c.id, c.title, pic.path, pic.line, !!deleted, !!imported]),
-    )
+    const key = JSON.stringify([
+      useGlobal,
+      rows.map(({ c, pic, deleted, imported, globalOther, sourceBookId }) => [
+        c.id, c.title, pic.path, pic.line, !!deleted, !!imported, !!globalOther, sourceBookId || '',
+      ]),
+    ])
     if (listedBook === book && lastList === key && !force) return
     listedBook = book
     lastList = key
     const body = $('image-list-body')
     body.replaceChildren()
     $('image-list-empty').hidden = rows.length > 0
-    for (const { c, pic, i, deleted, imported } of rows) {
+    for (const { c, pic, i, deleted, imported, globalOther, sourceBookId, sourceBookTitle } of rows) {
       const tr = body.insertRow()
       if (deleted) tr.className = 'deleted-picture'
-      tr.title = '点击定位到「' + c.title + '」中的此插图'
+      else if (globalOther) tr.className = 'global-other-picture'
+      tr.title = globalOther
+        ? '来自其他图书「' + sourceBookTitle + '」的已插入图片（全局共用）'
+        : '点击定位到「' + c.title + '」中的此插图'
       tr.onclick = () => {
-        if (deleted || imported) return
+        if (deleted || imported || globalOther) return
         const idx = book.chapters.indexOf(c)
         if (idx < 0) return
         selectChapter(idx, pic.line)
@@ -272,15 +337,22 @@
       thumb.src = imageURL(pic.path)
       const nameSpan = document.createElement('span')
       nameSpan.className = 'pic-name'
-      nameSpan.textContent = base(pic.path)
-      nameSpan.title = base(pic.path)
+      const displayName = nicePicName(pic.path)
+      nameSpan.textContent = displayName
+      nameSpan.title = displayName
       wrap.append(thumb, nameSpan)
       firstCell.append(wrap)
       for (const value of [
         pic.path,
         c.title,
-        String(pic.line + 1),
-        deleted ? '已删除' : imported ? '已插入（导入记录）' : '已插入',
+        String((pic.line || 0) + 1),
+        deleted
+          ? '已删除'
+          : globalOther
+            ? '他书已插入'
+            : imported
+              ? '已插入（导入记录）'
+              : '已插入',
       ]) {
         const cell = tr.insertCell()
         cell.textContent = value
@@ -289,15 +361,28 @@
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'btn-danger'
-      button.textContent = deleted ? '已删除' : imported ? '标记删除' : '删除'
+      button.textContent = deleted
+        ? '已删除'
+        : globalOther
+          ? '移出共用'
+          : imported
+            ? '标记删除'
+            : '删除'
       button.disabled = !!deleted
       button.onclick = (event) => {
         event.stopPropagation()
         run(async () => {
+          if (globalOther) {
+            await removeGlobalInsertedRecord(sourceBookId, pic.path)
+            drawList(true)
+            status('已从全局共用列表移出 · ' + displayName)
+            return
+          }
           if (imported) {
             const entry = book.pictureHistory.find(entry => entry.pic.path === pic.path)
             if (entry) entry.status = 'deleted'
             mark()
+            syncCurrentBookGlobalInserted?.()
             drawList(true)
             return
           }
@@ -307,7 +392,7 @@
           }
           removePicture(c, i)
           drawList(true)
-          status('已移除 · ' + base(pic.path))
+          status('已移除 · ' + displayName)
         })
       }
       tr.insertCell().append(button)
@@ -331,6 +416,17 @@
       [entry.pic.path, { title: entry.title, pic: entry.pic,
         status: entry.imported ? entry.status : 'deleted' }]))
     for (const [path, entry] of current) all.set(path, entry)
+    if (inserted && typeof isGlobalInsertedEnabled === 'function' && isGlobalInsertedEnabled()) {
+      for (const rec of getOtherBookInsertedPictures()) {
+        if (!all.has(rec.path)) {
+          all.set(rec.path, {
+            title: '《' + (rec.bookTitle || '其他图书') + '》· ' + (rec.chapterTitle || '正文'),
+            pic: { path: rec.path, hash: rec.hash, line: rec.line || 0, width: rec.width || 0, height: rec.height || 0 },
+            status: 'inserted',
+          })
+        }
+      }
+    }
     const records = [...all.values()].filter(entry => entry.status === 'inserted' ? inserted : deleted)
     if (!records.length) return note('没有可导出的记录', '当前选择的分类中没有图片。')
     const file = await studioAPI.exportPictureList({ format: 'moye-picture-list', version: 1, records })
@@ -351,6 +447,7 @@
     }
     book.pictureHistory = [...history.values()]
     mark()
+    syncCurrentBookGlobalInserted?.()
     folded = false
     drawList(true)
     paintGallery()
@@ -360,6 +457,9 @@
     folded = true
     $('image-list').hidden = true
   }
+  document.addEventListener('globalpicschange', () => {
+    drawList(!folded)
+  })
   let refreshTimer
   document.addEventListener('bookchange', () => {
     updateGalleryChrome()
