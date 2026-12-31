@@ -43,6 +43,7 @@
       window.api.getGlobalInsertedPictures = async () => []
       window.api.syncGlobalInsertedPictures = async () => true
       window.api.removeGlobalInsertedPicture = async () => true
+      window.api.exportDatabase = async () => null
     }
     return
   }
@@ -144,6 +145,7 @@
     'getGlobalInsertedPictures',
     'syncGlobalInsertedPictures',
     'removeGlobalInsertedPicture',
+    'exportDatabase',
     'recover',
     'dirty',
     'open',

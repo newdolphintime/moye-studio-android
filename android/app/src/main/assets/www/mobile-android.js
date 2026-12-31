@@ -141,6 +141,7 @@
       <button type="button" data-ms="newProject">新建工程</button>
       <button type="button" data-ms="saveAs">导出工程文件</button>
       <button type="button" data-ms="draftManager">草稿与自动备份</button>
+      <button type="button" data-ms="exportDatabase">导出 SQLite 数据库</button>
       <button type="button" data-ms="search">全书搜索 / 替换</button>
       <button type="button" data-ms="meta">书籍信息与封面</button>
       <button type="button" data-ms="css">编辑全书 CSS</button>
@@ -196,6 +197,8 @@
       run(actions.css)
     } else if (cmd === 'draftManager') {
       run(openDraftAndBackupManager)
+    } else if (cmd === 'exportDatabase') {
+      run(exportSqliteDatabase)
     } else if (cmd === 'refreshAlbums') {
       switchTab('library')
       loadSystemAlbums(true)
@@ -217,6 +220,23 @@
       ':' +
       pad(d.getMinutes())
     )
+  }
+
+  async function exportSqliteDatabase() {
+    window.__moyeFlushPendingEdits?.()
+    if (typeof flushDraftNow === 'function' && dirty) {
+      await flushDraftNow()
+    }
+    if (typeof syncCurrentBookGlobalInserted === 'function') {
+      await syncCurrentBookGlobalInserted()
+    }
+    const res = await studioAPI.exportDatabase?.()
+    if (!res) return
+    const kb = Math.max(1, Math.round((res.size || 0) / 1024))
+    const sizeLabel = kb >= 1024 ? (res.size / 1048576).toFixed(2) + ' MB' : kb + ' KB'
+    studioAPI.haptic?.('success')
+    showToast('已导出数据库 · ' + res.name + ' (' + sizeLabel + ')')
+    status('已导出 SQLite 数据库：' + res.name + '（' + sizeLabel + '）')
   }
 
   async function openDraftAndBackupManager() {
@@ -276,11 +296,14 @@
 
     const html =
       '<div id="dm-root" style="max-height:58vh;overflow:auto">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
       '<strong>未保存的独立草稿 (' +
       drafts.length +
       ')</strong>' +
-      '<button type="button" id="dm-backup-now" class="btn-accent-soft" style="padding:4px 10px;font-size:12px">立即备份当前工程</button>' +
+      '<div style="display:inline-flex;gap:6px">' +
+      '<button type="button" id="dm-export-db" style="padding:4px 10px;font-size:12px">导出数据库 (.db)</button>' +
+      '<button type="button" id="dm-backup-now" class="btn-accent-soft" style="padding:4px 10px;font-size:12px">立即备份工程</button>' +
+      '</div>' +
       '</div>' +
       (drafts.length
         ? drafts.map((d) => renderProjectRow(d, true)).join('')
@@ -303,6 +326,16 @@
     const root = $('dm-root')
     if (root) {
       root.onclick = async (e) => {
+        const exportDbBtn = e.target.closest('#dm-export-db')
+        if (exportDbBtn) {
+          exportDbBtn.disabled = true
+          try {
+            await exportSqliteDatabase()
+          } finally {
+            exportDbBtn.disabled = false
+          }
+          return
+        }
         const backupNow = e.target.closest('#dm-backup-now')
         if (backupNow) {
           backupNow.disabled = true

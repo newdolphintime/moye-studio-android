@@ -724,6 +724,38 @@ class ProjectStorage(private val context: Context) {
         dao.deleteGlobalInsertedPicture(bookId, path)
     }
 
+    /**
+     * Checkpoints SQLite WAL cleanly into the main database file and exports a consistent
+     * standalone `moye_studio.db` snapshot to the user-selected SAF destination.
+     */
+    fun exportDatabaseToUri(targetUri: Uri): Pair<String, Long> {
+        val sqLiteDb = db.openHelper.writableDatabase
+        // Force SQLite WAL checkpoint so every recent write is flushed into moye_studio.db before copying
+        sqLiteDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
+            while (cursor.moveToNext()) {
+                // Consume checkpoint result row
+            }
+        }
+        val dbFile = context.getDatabasePath("moye_studio.db")
+        if (!dbFile.exists() || !dbFile.isFile) {
+            throw IllegalStateException("未找到本地数据库文件")
+        }
+        var totalBytes = 0L
+        context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+            FileInputStream(dbFile).use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    totalBytes += n
+                }
+            }
+            out.flush()
+        } ?: throw IllegalStateException("无法写入目标数据库路径")
+        return queryDisplayName(targetUri) to totalBytes
+    }
+
     // ---------- Covers ----------
 
     fun saveCoverLocally(dataUrl: String, suggestedName: String, bookId: String): String {

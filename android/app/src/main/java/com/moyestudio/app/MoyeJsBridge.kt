@@ -332,6 +332,20 @@ class MoyeJsBridge(
                 true
             }
 
+            "exportDatabase" -> {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                    .format(java.util.Date())
+                val targetUri = activity.createDocumentSuspend(
+                    "moye_studio-$stamp.db",
+                    "application/octet-stream",
+                ) ?: return null
+                val (name, size) = storage.exportDatabaseToUri(targetUri)
+                JSONObject().apply {
+                    put("name", name)
+                    put("size", size)
+                }
+            }
+
             "recover" -> {
                 val drafts = storage.listDirtyDrafts()
                 if (drafts.isEmpty()) return null

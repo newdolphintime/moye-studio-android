@@ -55,17 +55,30 @@ class MediaStoreGallery(
         val mimeType: String,
     )
 
+    private data class IndexedPhoto(
+        val ref: String,
+        val bucketId: String,
+        val dateModified: Long,
+        val prefixKey: String,
+    )
+
     private data class AlbumIndex(
         val bucketId: String,
         val versionKey: String,
-        val refs: List<String>,
+        val photos: List<IndexedPhoto>,
         val skipped: Int,
     )
 
     private class AlbumRandomPool(
         val versionKey: String,
-        val shuffledRefs: MutableList<String>,
+        val items: MutableList<IndexedPhoto>,
         var cursor: Int = 0,
+    )
+
+    private data class RecentPickTrace(
+        val bucketId: String,
+        val dateModified: Long,
+        val prefixKey: String,
     )
 
     companion object {
@@ -134,6 +147,14 @@ class MediaStoreGallery(
             val raw = stripFragment(albumPath).removePrefix(ALBUM_PREFIX)
             return if (raw.isBlank() || raw == ALL_ALBUM_ID) ALL_ALBUM_ID else raw
         }
+
+        private fun extractPrefixKey(displayName: String?): String {
+            val stem = (displayName ?: "").substringBeforeLast('.').lowercase()
+            if (stem.isBlank()) return ""
+            // Group burst/series names like IMG_20260501_001, mmexport173123456, 001_02
+            val cleaned = stem.replace(Regex("[0-9]+$"), "").trimEnd('_', '-', ' ')
+            return if (cleaned.length >= 3) cleaned.take(16) else stem.take(8)
+        }
     }
 
     private val scanSeq = AtomicLong(0)
@@ -147,6 +168,7 @@ class MediaStoreGallery(
     private val badRefs = ConcurrentHashMap.newKeySet<String>()
     private val albumIndexCache = ConcurrentHashMap<String, AlbumIndex>()
     private val randomPools = ConcurrentHashMap<String, AlbumRandomPool>()
+    private val recentPicks = ArrayDeque<RecentPickTrace>()
     private val poolLock = Any()
 
     @Volatile
@@ -335,13 +357,13 @@ class MediaStoreGallery(
         if (cached != null && cached.versionKey == versionKey) {
             if (onBatch != null) {
                 var pos = 0
-                val total = cached.refs.size
+                val total = cached.photos.size
                 var first = true
                 while (pos < total) {
                     if (cancelToken != null && cancelToken != scanSeq.get()) break
                     val chunkSize = if (first) 48 else 256
                     val end = minOf(pos + chunkSize, total)
-                    onBatch(cached.refs.subList(pos, end).toList())
+                    onBatch(cached.photos.subList(pos, end).map { it.ref })
                     pos = end
                     first = false
                 }
@@ -354,6 +376,8 @@ class MediaStoreGallery(
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.DATE_MODIFIED,
         )
         val selection = if (bucketId == ALL_ALBUM_ID) {
             "${MediaStore.Images.Media.SIZE} > 0"
@@ -362,7 +386,7 @@ class MediaStoreGallery(
         }
         val selectionArgs = if (bucketId == ALL_ALBUM_ID) null else arrayOf(bucketId)
 
-        val allRefs = ArrayList<String>(256)
+        val allPhotos = ArrayList<IndexedPhoto>(256)
         val batch = ArrayList<String>(128)
         var skipped = 0
         var flushedFirst = false
@@ -378,6 +402,8 @@ class MediaStoreGallery(
             val colId = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val colName = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
             val colMime = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+            val colBucket = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+            val colDate = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
 
             while (cursor.moveToNext()) {
                 if (cancelToken != null && cancelToken != scanSeq.get()) {
@@ -391,9 +417,11 @@ class MediaStoreGallery(
                 }
                 val id = cursor.getLong(colId)
                 val name = if (colName >= 0) cursor.getString(colName) else "IMG_$id.jpg"
+                val itemBucket = if (colBucket >= 0) cursor.getString(colBucket) ?: bucketId else bucketId
+                val itemDate = if (colDate >= 0) cursor.getLong(colDate) else 0L
                 val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
                 val ref = encodeRef(contentUri, name)
-                allRefs.add(ref)
+                allPhotos.add(IndexedPhoto(ref, itemBucket, itemDate, extractPrefixKey(name)))
                 if (onBatch != null) {
                     batch.add(ref)
                     val threshold = if (flushedFirst) 128 else 36
@@ -410,7 +438,7 @@ class MediaStoreGallery(
             onBatch(ArrayList(batch))
         }
 
-        val entry = AlbumIndex(bucketId, versionKey, allRefs, skipped)
+        val entry = AlbumIndex(bucketId, versionKey, allPhotos, skipped)
         if (!cancelled) {
             albumIndexCache[bucketId] = entry
         }
@@ -428,7 +456,7 @@ class MediaStoreGallery(
         }
         val bucketId = parseBucketId(albumPath) ?: ALL_ALBUM_ID
         val index = getOrBuildAlbumIndex(bucketId, current, onBatch)
-        return index.refs.size to index.skipped
+        return index.photos.size to index.skipped
     }
 
     fun openStream(ref: String): InputStream {
@@ -564,77 +592,186 @@ class MediaStoreGallery(
         return meta(ref)
     }
 
-    private fun shuffleInPlace(list: MutableList<String>) {
-        for (i in list.size - 1 downTo 1) {
-            val j = random.nextInt(i + 1)
-            val tmp = list[i]
-            list[i] = list[j]
-            list[j] = tmp
+    private fun diversityScore(candidate: IndexedPhoto, isAllAlbum: Boolean): Int {
+        if (recentPicks.isEmpty()) return 100
+        var score = 100
+        var recencyWeight = recentPicks.size
+        for (recent in recentPicks) {
+            val weight = recencyWeight.coerceAtLeast(1)
+            if (isAllAlbum && candidate.bucketId.isNotEmpty() && candidate.bucketId == recent.bucketId) {
+                score -= 6 * weight
+            }
+            if (candidate.dateModified > 0L && recent.dateModified > 0L) {
+                val diffSec = kotlin.math.abs(candidate.dateModified - recent.dateModified)
+                when {
+                    diffSec <= 180L -> score -= 10 * weight      // Same 3-min burst / batch download
+                    diffSec <= 3600L -> score -= 5 * weight      // Same hour
+                    diffSec <= 86400L -> score -= 2 * weight     // Same day
+                }
+            }
+            if (candidate.prefixKey.isNotEmpty() && candidate.prefixKey == recent.prefixKey) {
+                score -= 5 * weight
+            }
+            recencyWeight--
+        }
+        return score
+    }
+
+    private fun recordRecentPick(photo: IndexedPhoto) {
+        recentPicks.addFirst(RecentPickTrace(photo.bucketId, photo.dateModified, photo.prefixKey))
+        while (recentPicks.size > 10) {
+            recentPicks.removeLast()
         }
     }
 
     /**
-     * Picks `count` unused random images from `albumPaths` using the cached album index
-     * and a persistent shuffled unused-photo pool.
-     * Does NOT cancel active gallery browsing (`scanSeq`) and avoids re-scanning MediaStore on every tap.
+     * High-entropy, anti-clumping random image picker:
+     * 1. Fresh SecureRandom lazy Fisher-Yates swap-pop on EVERY draw (no fixed predictable order).
+     * 2. Weighted random album selection when multiple albums are enabled (instead of draining album #1 first).
+     * 3. Diversity sampling (up to 6 unused candidates) to spread picks across different sub-albums,
+     *    time periods, and filename series while preserving O(1) memory speed and never skipping the last valid photos.
      */
     fun plan(albumPaths: List<String>, excluded: Set<String>, count: Int): List<ImageMeta> {
         val picked = mutableListOf<ImageMeta>()
         val seen = HashSet<String>(excluded)
         if (!hasReadPermission(context) || count <= 0) return picked
 
+        // Load/hit cache for all requested albums once
+        val activeAlbums = mutableListOf<AlbumIndex>()
+        val seenBuckets = HashSet<String>()
         for (albumPath in albumPaths) {
-            if (picked.size >= count) break
             val bucketId = parseBucketId(albumPath) ?: ALL_ALBUM_ID
-            val index = try {
+            if (!seenBuckets.add(bucketId)) continue
+            val idx = try {
                 getOrBuildAlbumIndex(bucketId, cancelToken = null, onBatch = null)
             } catch (_: Throwable) {
                 continue
             }
-            if (index.refs.isEmpty()) continue
+            if (idx.photos.isNotEmpty()) activeAlbums.add(idx)
+        }
+        if (activeAlbums.isEmpty()) return picked
 
-            // Draw candidates from the cached shuffled pool; wrap around at most once
-            // in case the user switched projects or cleared excluded items.
-            var wrapped = false
-            while (picked.size < count) {
-                val candidate: String = synchronized(poolLock) {
-                    var pool = randomPools[bucketId]
-                    if (pool == null || pool.versionKey != index.versionKey) {
-                        val copy = ArrayList(index.refs)
-                        shuffleInPlace(copy)
-                        pool = AlbumRandomPool(index.versionKey, copy, 0)
-                        randomPools[bucketId] = pool
+        val wrappedBuckets = HashSet<String>()
+        val exhaustedBuckets = HashSet<String>()
+
+        while (picked.size < count && exhaustedBuckets.size < activeAlbums.size) {
+            val chosenPhoto: IndexedPhoto = synchronized(poolLock) {
+                // Ensure each active album has an up-to-date pool and compute weighted total remaining size
+                var totalWeight = 0L
+                val weightedPools = ArrayList<Pair<AlbumIndex, AlbumRandomPool>>(activeAlbums.size)
+                for (album in activeAlbums) {
+                    if (album.bucketId in exhaustedBuckets) continue
+                    var pool = randomPools[album.bucketId]
+                    if (pool == null || pool.versionKey != album.versionKey) {
+                        pool = AlbumRandomPool(album.versionKey, ArrayList(album.photos), 0)
+                        randomPools[album.bucketId] = pool
                     }
-
-                    var chosen: String? = null
-                    while (chosen == null) {
-                        if (pool.cursor >= pool.shuffledRefs.size) {
-                            if (wrapped) break
-                            wrapped = true
-                            shuffleInPlace(pool.shuffledRefs)
-                            pool.cursor = 0
+                    if (pool.cursor >= pool.items.size) {
+                        if (album.bucketId in wrappedBuckets) {
+                            exhaustedBuckets.add(album.bucketId)
+                            continue
                         }
-                        val nextRef = pool.shuffledRefs[pool.cursor++]
-                        if (nextRef !in seen && nextRef !in badRefs) {
-                            chosen = nextRef
-                        }
+                        wrappedBuckets.add(album.bucketId)
+                        pool.cursor = 0
                     }
-                    chosen
-                } ?: break
-
-                val info = try {
-                    meta(candidate)
-                } catch (_: Throwable) {
-                    badRefs.add(candidate)
-                    continue
+                    val rem = (pool.items.size - pool.cursor).coerceAtLeast(0)
+                    if (rem > 0) {
+                        weightedPools.add(album to pool)
+                        totalWeight += rem
+                    } else {
+                        exhaustedBuckets.add(album.bucketId)
+                    }
                 }
-                if (info.hash !in seen) {
-                    picked.add(info)
-                    seen.add(info.hash)
-                    seen.add(candidate)
+                if (weightedPools.isEmpty() || totalWeight <= 0L) return@synchronized null
+
+                // Weighted random pick of which album to draw from
+                var r = (random.nextLong() and Long.MAX_VALUE) % totalWeight
+                var targetPair = weightedPools.last()
+                for (pair in weightedPools) {
+                    val w = (pair.second.items.size - pair.second.cursor).toLong()
+                    if (r < w) {
+                        targetPair = pair
+                        break
+                    }
+                    r -= w
+                }
+                val (album, pool) = targetPair
+                val isAllAlbum = album.bucketId == ALL_ALBUM_ID
+
+                // Sample up to 6 unused candidates via fresh SecureRandom indices and pick the most diverse one
+                val candidateIndices = ArrayList<Int>(6)
+                val triedPositions = HashSet<Int>(16)
+                var attempts = 0
+                val maxAttempts = minOf(64, (pool.items.size - pool.cursor) * 2)
+                while (candidateIndices.size < 6 && pool.cursor < pool.items.size && attempts < maxAttempts) {
+                    attempts++
+                    val remaining = pool.items.size - pool.cursor
+                    val pos = pool.cursor + random.nextInt(remaining)
+                    if (!triedPositions.add(pos)) continue
+                    val item = pool.items[pos]
+                    if (item.ref in seen || item.ref in badRefs) {
+                        // Swap excluded item out to cursor so we never waste time hitting it again
+                        val tmp = pool.items[pool.cursor]
+                        pool.items[pool.cursor] = item
+                        pool.items[pos] = tmp
+                        pool.cursor++
+                        triedPositions.clear()
+                        candidateIndices.clear()
+                        continue
+                    }
+                    candidateIndices.add(pos)
+                }
+
+                // Fallback deterministic scan if remaining pool is very dense with excluded items
+                if (candidateIndices.isEmpty()) {
+                    while (pool.cursor < pool.items.size) {
+                        val remaining = pool.items.size - pool.cursor
+                        val pos = pool.cursor + random.nextInt(remaining)
+                        val item = pool.items[pos]
+                        val tmp = pool.items[pool.cursor]
+                        pool.items[pool.cursor] = item
+                        pool.items[pos] = tmp
+                        pool.cursor++
+                        if (item.ref !in seen && item.ref !in badRefs) {
+                            return@synchronized item
+                        }
+                    }
+                    null
                 } else {
-                    seen.add(candidate)
+                    var bestPos = candidateIndices[0]
+                    var bestScore = diversityScore(pool.items[bestPos], isAllAlbum)
+                    for (k in 1 until candidateIndices.size) {
+                        val pos = candidateIndices[k]
+                        val s = diversityScore(pool.items[pos], isAllAlbum)
+                        if (s > bestScore || (s == bestScore && random.nextBoolean())) {
+                            bestScore = s
+                            bestPos = pos
+                        }
+                    }
+                    // Lazy Fisher-Yates swap-pop of the winning candidate
+                    val chosen = pool.items[bestPos]
+                    pool.items[bestPos] = pool.items[pool.cursor]
+                    pool.items[pool.cursor] = chosen
+                    pool.cursor++
+                    chosen
                 }
+            } ?: continue
+
+            val info = try {
+                meta(chosenPhoto.ref)
+            } catch (_: Throwable) {
+                badRefs.add(chosenPhoto.ref)
+                continue
+            }
+            if (info.hash !in seen) {
+                picked.add(info)
+                seen.add(info.hash)
+                seen.add(chosenPhoto.ref)
+                synchronized(poolLock) {
+                    recordRecentPick(chosenPhoto)
+                }
+            } else {
+                seen.add(chosenPhoto.ref)
             }
         }
         return picked
